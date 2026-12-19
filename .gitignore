@@ -1,0 +1,17 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+dist/
+build/
+*.spec.bak
+# never commit local data, sessions or secrets
+*.session
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+.env
+.env.*
+# personal assistant instructions, not part of the project
+claude.md
+.claude/
