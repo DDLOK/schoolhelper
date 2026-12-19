@@ -143,3 +143,38 @@ def test_icons_render_and_ico_file_is_valid(window, qapp):
     assert not window.dashboard.sync_btn.icon().isNull()
     ico = (Path(__file__).resolve().parent.parent / "assets" / "unbeatable.ico").read_bytes()
     assert ico[:4] == b"\x00\x00\x01\x00" and ico[6 + 16 * 7:].startswith(b"\x89PNG")
+
+
+def test_add_account_dialog_validates_logs_in_and_closes(window, qapp):
+    from app.gui.add_account import AddAccountDialog
+    from app.services.sync import SyncOutcome
+    d = AddAccountDialog(window.ctx, window.pool, PLATFORM_MANAGEBAC)
+    assert d.mb.isVisibleTo(d) and not d.im.isVisibleTo(d)
+    d.mb_sub.setText("evil.com/x"); d.mb_user.setText("a@b.c"); d.mb_pass.setText("pw")
+    d.login_btn.click()
+    assert "subdomain" in d.message.text() and not d.busy
+    d.site.setCurrentIndex(d.site.findData(PLATFORM_IMATH))
+    assert d.im.isVisibleTo(d)
+    d.im_user.setText("portal"); d.im_pass.setText("pw"); d.im_suser.setText("kid")
+    d.login_btn.click()
+    assert "both" in d.message.text() and not d.busy             # a student name without a password is refused
+
+    calls = []
+    def fake_verify(platform, creds, **kw):
+        calls.append((platform, creds.student_username))
+        return SyncOutcome(platform, False, "iMath: 2-step verification or a captcha is required", needs_manual_login=True)
+    window.ctx.sync.verify_login = fake_verify
+    d.im_spass.setText("kidpw")
+    d.login_btn.click()
+    _pump(qapp, 10, lambda: not d.busy)
+    assert calls == [(PLATFORM_IMATH, "kid")] and d.browser_btn.isVisibleTo(d)
+    assert window.ctx.credentials.get(PLATFORM_IMATH) is None     # nothing saved until a login worked
+
+    window.ctx.sync.verify_login = lambda platform, creds, **kw: SyncOutcome(platform, True, "iMath: logged in — account added")
+    d.login_btn.click()
+    _pump(qapp, 10, lambda: d.added is not None)
+    assert d.added == PLATFORM_IMATH and d.im_pass.text() == "" and d._creds is None
+
+
+def test_rail_add_account_button_exists(window, qapp):
+    assert window._add_btn.text() == "Add account"

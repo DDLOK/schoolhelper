@@ -266,7 +266,7 @@ class DashboardPage(QWidget):
         groups = group_assignments(visible, show_done=self.show_done.isChecked())
         if not groups:
             if not self._items:
-                text = "Nothing here yet.\nAdd your ManageBac and iMath logins in Settings, then press Sync now."
+                text = "Nothing here yet.\nPress Add account in the sidebar to log in to ManageBac or iMath."
             elif not visible:
                 text = "No homework matches these filters."
             else:
@@ -345,7 +345,7 @@ class DashboardPage(QWidget):
         problems = [o for o in outcomes if not o.ok]
         lines = [o.message for o in problems] + [w for o in outcomes for w in o.warnings]
         if not outcomes and interactive:
-            lines = ["No accounts are set up yet. Add ManageBac and iMath in Settings."]
+            lines = ["No accounts are set up yet. Press Add account in the sidebar."]
         if lines:
             self.banner.setText("\n".join(lines))
             self.banner.show()

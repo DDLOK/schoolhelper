@@ -81,8 +81,39 @@ def test_website_end_to_end(site, tmp_path):
         page.on("request", lambda r: outside.append(r.url) if not r.url.startswith(site) and not r.url.startswith("blob:") else None)
         page.on("dialog", lambda d: d.accept())
         page.goto(site)
+
+        # --- sign up (a local lock) ------------------------------------------------------------------------
+        assert page.locator("#gate").is_visible() and page.locator("#shell").is_hidden()
+        assert page.inner_text("#gate-title") == "Create your profile"
+        page.fill("#g-name", "Sam")
+        page.fill("#g-pass", "short")
+        page.fill("#g-pass2", "short")
+        page.click("#g-submit")
+        assert "8 characters" in page.inner_text("#g-error")
+        page.fill("#g-pass", "correct horse")
+        page.fill("#g-pass2", "different")
+        page.click("#g-submit")
+        assert "not the same" in page.inner_text("#g-error")
+        page.fill("#g-pass2", "correct horse")
+        page.click("#g-submit")
+        page.wait_for_selector("#shell:not([hidden])")
+        stored = page.evaluate("localStorage.getItem('unbeatable.profile.v1')")
+        assert "correct horse" not in stored and '"hash"' in stored and '"salt"' in stored   # only a salted hash
+        assert "Signed in as Sam" in page.inner_text("#who")
         assert page.inner_text("#headline") == "No homework yet"
         assert page.locator("#nav a").count() == 4 and page.locator("#rail-accounts .acct").count() == 2
+
+        # --- log out / log in --------------------------------------------------------------------------------
+        page.click("#logout")
+        assert page.locator("#gate").is_visible() and page.inner_text("#gate-title") == "Log in"
+        page.fill("#g-pass", "wrong password")
+        page.click("#g-submit")
+        page.wait_for_selector("#g-error:text('not right')")
+        assert page.locator("#shell").is_hidden()
+        page.wait_for_selector("#g-submit:not([disabled])")
+        page.fill("#g-pass", "correct horse")
+        page.click("#g-submit")
+        page.wait_for_selector("#shell:not([hidden])")
 
         now = datetime.now(timezone.utc)
         exported = assignments_to_web_json([
@@ -120,39 +151,65 @@ def test_website_end_to_end(site, tmp_path):
         page.fill("#f-search", "")
         assert page.inner_text("#headline") == "1 overdue"
 
+        # --- accounts ----------------------------------------------------------------------------------------
         page.click("#nav a[data-route=accounts]")
         page.wait_for_selector("#accounts .card")
-        cards = page.locator("#accounts .card")
-        assert cards.count() == 2
-        mb = cards.nth(0)
-        assert "ManageBac" in mb.inner_text() and mb.locator(".stats b").nth(3).inner_text() == "2"   # 2 ManageBac items
-        assert "imported just now" in page.locator("#rail-accounts").inner_text()
-        page.click("#nav a[data-route=logins]")
-        field = page.locator("#logins input").first
-        field.fill("javascript:alert(1)")
-        page.locator("#logins button:has-text('Save address')").first.click()
-        assert "https://" in page.locator("#logins .small").first.inner_text()
-        assert page.locator("#logins a[href^='javascript']").count() == 0
-        field.fill("https://school.example/login")
-        page.locator("#logins button:has-text('Save address')").first.click()
-        link = page.locator("#logins a:has-text('Open ManageBac login')")
+        assert "No accounts yet" in page.inner_text("#accounts")
+        page.click("#add-account")
+        page.select_option("#a-site", "managebac")
+        page.fill("#a-name", "School ManageBac")
+        page.fill("#a-user", "sam@school.example")
+        page.fill("#a-url", "javascript:alert(1)")
+        page.click("#acct-form button[type=submit]")
+        assert "https://" in page.inner_text("#a-error") and page.locator("#acct-dialog").is_visible()
+        page.fill("#a-url", "https://school.example/login")
+        page.click("#acct-form button[type=submit]")
+        page.wait_for_selector("#accounts .card:has-text('School ManageBac')")
+        card = page.locator("#accounts .card").first
+        assert "sam@school.example" in card.inner_text() and "school.example" in card.inner_text()
+        assert card.locator(".stats b").nth(3).inner_text() == "2"                   # the 2 ManageBac items
+        link = card.locator("a:has-text('Open login page')")
         assert link.get_attribute("href") == "https://school.example/login" and link.get_attribute("rel") == "noopener noreferrer"
+        page.click("#add-account")                                                   # "and more": any other site
+        page.select_option("#a-site", "other")
+        page.fill("#a-name", "Library")
+        page.fill("#a-url", "https://library.example/")
+        page.click("#acct-form button[type=submit]")
+        page.wait_for_selector("#accounts .card:has-text('Library')")
+        assert page.locator("#accounts .card").count() == 2
+        stored_accounts = page.evaluate("localStorage.getItem('unbeatable.accounts.v1')")
+        assert "password" not in stored_accounts.lower()                             # never a password
+        page.click("#nav a[data-route=logins]")
+        page.wait_for_selector("#logins .card")
+        assert page.locator("#logins a:has-text('Open School ManageBac login')").count() == 1
+        assert "imported just now" in page.locator("#rail-accounts").inner_text()
+
         page.click("#nav a[data-route=more]")
         with page.expect_download() as dl:
             page.click("#export-btn")
         saved = json.loads(Path(dl.value.path()).read_text(encoding="utf-8"))
         assert len(saved["assignments"]) == 4
 
-        page.reload()                                                              # kept in localStorage
-        assert page.locator("#page-more").is_visible()                              # the route survives a reload
+        page.reload()                                                              # same tab stays logged in
+        assert page.locator("#shell").is_visible() and page.locator("#page-more").is_visible()
         page.click("#nav a[data-route=homework]")
         assert page.locator(".row").count() == 2
-        page.click("#nav a[data-route=logins]")
-        assert page.locator("#logins input").first.input_value() == "https://school.example/login"
         page.click("#nav a[data-route=accounts]")
-        page.locator("#accounts button:has-text('Remove ManageBac')").click()   # confirm() dialog
-        page.click("#nav a[data-route=homework]")
-        assert page.locator(".row").count() == 1
+        page.wait_for_selector("#accounts .card")
+        page.locator("#accounts button:has-text('Remove account')").first.click()    # confirm() dialog accepted
+        assert page.locator("#accounts .card").count() == 1
+        page.locator("#accounts button:has-text('Remove account')").first.click()
+        page.wait_for_selector("#accounts .card:has-text('No accounts yet')")
+
+        # a new tab (no session) must ask for the password again
+        other = context.new_page()
+        other.on("dialog", lambda d: d.accept())
+        other.goto(site)
+        assert other.locator("#gate").is_visible() and other.inner_text("#gate-title") == "Log in"
+        other.click("#g-reset")                                                    # forgot password: wipes the browser
+        assert other.inner_text("#gate-title") == "Create your profile"
+        assert other.evaluate("localStorage.getItem('unbeatable.assignments.v1')") is None
+
         assert not outside, f"the page contacted other hosts: {outside}"
         assert not problems, problems
     finally:

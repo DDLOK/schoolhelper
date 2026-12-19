@@ -237,6 +237,45 @@ def test_imath_wrong_student_password_is_a_clear_login_failure(server, svc_facto
     assert not out.ok and "login failed" in out.message and not out.needs_manual_login
 
 
+def test_add_account_logs_in_and_only_then_saves(server, svc_factory):
+    cfg = _cfg(PLATFORM_MANAGEBAC, server)
+    svc, db, sessions = svc_factory(cfg)
+    svc.credentials.delete_all()                                  # start with no saved account
+    bad = svc.verify_login(PLATFORM_MANAGEBAC, SiteCredentials("stu", "nope", ""))
+    assert not bad.ok and "login failed" in bad.message and not bad.needs_manual_login
+    assert svc.credentials.get(PLATFORM_MANAGEBAC) is None         # a wrong password is never kept
+    good = svc.verify_login(PLATFORM_MANAGEBAC, SiteCredentials("stu", "secret", ""))
+    assert good.ok, good.message
+    assert svc.credentials.get(PLATFORM_MANAGEBAC).password == "secret"
+    assert (sessions.directory / "managebac.session").exists()    # cookies kept, so the next sync needs no password
+
+
+def test_add_account_two_factor_is_not_saved_and_offers_the_browser(server, svc_factory):
+    cfg = SiteConfig(**{**_cfg(PLATFORM_MANAGEBAC, server).__dict__, "login": _login(login_url="/login2")})
+    svc, db, _ = svc_factory(cfg)
+    svc.credentials.delete_all()
+    out = svc.verify_login(PLATFORM_MANAGEBAC, SiteCredentials("stu", "secret", ""))
+    assert not out.ok and out.needs_manual_login and svc.credentials.get(PLATFORM_MANAGEBAC) is None
+
+
+def test_add_account_imath_portal_then_student(server, svc_factory):
+    svc, db, _ = svc_factory(_imath_cfg(server))
+    svc.credentials.delete_all()
+    wrong = svc.verify_login(PLATFORM_IMATH, SiteCredentials("portal", "portalpw", "", "stu2", "wrong"))
+    assert not wrong.ok and svc.credentials.get(PLATFORM_IMATH) is None
+    ok = svc.verify_login(PLATFORM_IMATH, SiteCredentials("portal", "portalpw", "", "stu2", "pw2"))
+    assert ok.ok, ok.message
+    saved = svc.credentials.get(PLATFORM_IMATH)
+    assert (saved.username, saved.student_username, saved.student_password) == ("portal", "stu2", "pw2")
+
+
+def test_add_account_unconfigured_site_says_what_is_missing_and_saves_nothing(server, svc_factory):
+    svc, db, _ = svc_factory(SiteConfig(platform=PLATFORM_MANAGEBAC, base_url=server))
+    svc.credentials.delete_all()
+    out = svc.verify_login(PLATFORM_MANAGEBAC, SiteCredentials("a", "b", "x"))
+    assert not out.ok and "site_config.py" in out.message and svc.credentials.get(PLATFORM_MANAGEBAC) is None
+
+
 def test_unconfigured_site_never_opens_a_browser(svc_factory, server):
     cfg = SiteConfig(platform=PLATFORM_MANAGEBAC, base_url=server)   # everything blank
     svc, db, _ = svc_factory(cfg)

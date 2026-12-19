@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 from app.constants import ALL_PLATFORMS, APP_NAME, PLATFORM_LABELS
 from app.context import AppContext
 from app.errors import MANUAL_LOGIN_PHRASE, KeyringUnavailable
+from app.gui.add_account import AddAccountDialog
 from app.gui.dashboard import DashboardPage
 from app.gui.icons import app_icon, ui_icon
 from app.gui.settings_page import SettingsPage
@@ -31,7 +32,7 @@ def make_icon() -> QIcon:
 class AccountCard(QFrame):
     """One line per site in the rail: is it set up, did the last sync work, and the one action that fixes it."""
 
-    action = Signal(str, str)        # platform, "settings" | "login"
+    action = Signal(str, str)        # platform, "add" | "settings" | "login"
 
     def __init__(self, platform: str) -> None:
         super().__init__()
@@ -65,7 +66,7 @@ class AccountCard(QFrame):
             return self._show("bad", "Credential Manager unavailable", "", "")
         st = ctx.db.get_sync_state(self.platform)
         if creds is None:
-            self._show("off", "Not set up", "Add login", "settings")
+            self._show("off", "Not set up", "Add account", "add")
         elif st is None:
             self._show("off", "Ready. Not synced yet.", "", "")
         elif st["ok"]:
@@ -126,6 +127,11 @@ class MainWindow(QMainWindow):
             card.action.connect(self._card_action)
             self.cards[p] = card
             rv.addWidget(card)
+        add = QPushButton("Add account")
+        add.setObjectName("primary")
+        add.clicked.connect(lambda: self.open_add_account())
+        self._add_btn = add
+        rv.addWidget(add)
         rv.addSpacing(10)
 
         self.stack = QStackedWidget()
@@ -158,6 +164,7 @@ class MainWindow(QMainWindow):
         self.settings_page.theme_changed.connect(self.apply_theme)
         self.settings_page.schedule_changed.connect(self.reschedule)
         self.settings_page.login_requested.connect(self._manual_login)
+        self.settings_page.add_account_requested.connect(self.open_add_account)
         self.settings_page.cache_cleared.connect(self._reload_all)
         self.settings_page.credentials_deleted.connect(self._reload_all)
         self.settings_page.accounts_changed.connect(self._refresh_cards)
@@ -198,6 +205,7 @@ class MainWindow(QMainWindow):
         if app is not None:
             app.setStyleSheet(stylesheet(theme))
         color = palette(theme)["text"]
+        self._add_btn.setIcon(ui_icon("accounts", "#ffffff"))
         for btn, name in self._nav_icons.items():
             btn.setIcon(ui_icon(name, color))
         self._lock_btn.setIcon(ui_icon("lock", color))
@@ -219,6 +227,8 @@ class MainWindow(QMainWindow):
     def _card_action(self, platform: str, kind: str) -> None:
         if kind == "login":
             self._manual_login(platform)
+        elif kind == "add":
+            self.open_add_account(platform)
         else:
             self._nav.button(1).setChecked(True)
             self.stack.setCurrentIndex(1)
@@ -252,6 +262,15 @@ class MainWindow(QMainWindow):
     def _reload_all(self) -> None:
         self.dashboard.reload()
         self._refresh_cards()
+
+    def open_add_account(self, platform: str | None = None) -> None:
+        """The Add account window logs in on the spot; when it worked, check that account's homework right away."""
+        dialog = AddAccountDialog(self.ctx, self.pool, platform, self)
+        dialog.exec()
+        if dialog.added:
+            self.settings_page.reload_accounts()
+            self._refresh_cards()
+            self.dashboard.start_sync(interactive=False)
 
     def _manual_login(self, platform: str) -> None:
         self._nav.button(0).setChecked(True)

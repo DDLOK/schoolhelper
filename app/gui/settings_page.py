@@ -153,6 +153,7 @@ class SettingsPage(QWidget):
     cache_cleared = Signal()
     credentials_deleted = Signal()
     accounts_changed = Signal()
+    add_account_requested = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
@@ -161,7 +162,14 @@ class SettingsPage(QWidget):
         outer.setContentsMargins(24, 20, 24, 20)
         title = QLabel("Settings")
         title.setObjectName("title")
-        outer.addWidget(title)
+        add = QPushButton("Add account…")
+        add.setObjectName("primary")
+        add.setToolTip("Enter your details and log in right away")
+        add.clicked.connect(lambda: self.add_account_requested.emit())
+        head = QHBoxLayout()
+        head.addWidget(title, 1)
+        head.addWidget(add)
+        outer.addLayout(head)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QScrollArea.Shape.NoFrame)
@@ -232,6 +240,10 @@ class SettingsPage(QWidget):
         self.theme.currentIndexChanged.connect(self._theme_changed)
         self.clear_btn.clicked.connect(self._clear_cache)
         self.wipe_btn.clicked.connect(self._wipe)
+
+    def reload_accounts(self) -> None:
+        for box in self.boxes.values():
+            box.load()
 
     def _sync_changed(self) -> None:
         self.interval.setEnabled(self.auto_sync.isChecked())

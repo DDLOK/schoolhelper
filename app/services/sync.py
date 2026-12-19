@@ -113,6 +113,40 @@ class SyncService:
                                                should_cancel=should_cancel))
         return outcomes
 
+    # ------------------------------------------------------------------ add account
+    def verify_login(self, platform: str, creds: SiteCredentials, *, headless: bool = True,
+                     progress: Optional[Progress] = None,
+                     should_cancel: Optional[Callable[[], bool]] = None) -> SyncOutcome:
+        """Log in with `creds` and keep them ONLY if the site accepts them (the "Add account" window).
+
+        Nothing is written to Credential Manager before the login worked. The details are typed only on the
+        site's own login pages (the same rule as every other login). Never raises.
+        """
+        label = PLATFORM_LABELS.get(platform, platform)
+        try:
+            cfg = self.configs[platform]
+            missing = missing_for_login(cfg)
+            if missing:
+                raise NotConfigured(platform, "login is not configured yet — fill in site_config.py: "
+                                    + ", ".join(missing))
+            self.sessions.delete(platform)           # cookies of a previous account must not hide a wrong password
+            if progress:
+                progress(f"{label}: logging in…")
+            with SiteSession(cfg, creds, self.sessions, headless=headless, should_cancel=should_cancel) as session:
+                session.ensure_logged_in()
+                session.save_session()
+            self.credentials.set(platform, creds)
+            return self._record(SyncOutcome(platform, True, f"{label}: logged in — account added"))
+        except ChallengeRequired as exc:
+            return SyncOutcome(platform, False, exc.user_message, needs_manual_login=True)
+        except SiteError as exc:
+            return SyncOutcome(platform, False, exc.user_message)
+        except KeyringUnavailable as exc:
+            return SyncOutcome(platform, False, f"{label}: {exc}")
+        except Exception:
+            log.exception("Unexpected error while adding %s", platform)
+            return SyncOutcome(platform, False, f"{label}: unexpected error — see the log file for details")
+
     # ------------------------------------------------------------- manual login
     def manual_login(self, platform: str, *, should_cancel: Optional[Callable[[], bool]] = None,
                      progress: Optional[Progress] = None) -> SyncOutcome:

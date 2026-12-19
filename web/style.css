@@ -58,7 +58,7 @@ button:hover, .btn:hover { border-color: var(--accent); }
 .primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); font-weight: 600; }
 .danger { color: var(--danger); border-color: var(--danger); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-select, input[type="search"], input[type="text"], input[type="url"], input:not([type]), input[type="datetime-local"] {
+select, input[type="search"], input[type="password"], input[type="text"], input[type="url"], input:not([type]), input[type="datetime-local"] {
   background: var(--input); border: 1px solid var(--line); border-radius: 6px; padding: 7px 10px; min-width: 0;
 }
 
@@ -130,3 +130,22 @@ select, input[type="search"], input[type="text"], input[type="url"], input:not([
 @media (prefers-reduced-motion: no-preference) {
   .row, .acct { transition: border-color .15s; }
 }
+
+.error { color: var(--danger); margin: 0; min-height: 1.4em; font-size: 14px; }
+.titlebar { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.titlebar .btn { margin-top: 10px; }
+.gate { min-height: 100vh; display: grid; place-items: center; padding: 20px; }
+.gate-card { width: min(420px, 100%); background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 28px; display: grid; gap: 12px; }
+.gate-card h1 { font-size: 26px; }
+.gate-card p { margin: 0; }
+.gate-form { display: grid; gap: 10px; }
+.gate-form input { width: 100%; }
+.gate-form .btn { padding: 9px 14px; }
+dialog { background: var(--surface); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 0; width: min(460px, calc(100% - 32px)); }
+dialog::backdrop { background: rgba(5, 8, 16, .6); }
+.dialog-form { display: grid; gap: 12px; padding: 22px; }
+.dialog-form label { display: grid; gap: 4px; font-size: 14px; color: var(--muted); }
+.dialog-form input, .dialog-form select { width: 100%; color: var(--text); }
+.dialog-form p { margin: 0; }
+.rail .btn.primary { text-align: center; }
+.rail-foot { gap: 4px; }

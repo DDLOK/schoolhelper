@@ -6,7 +6,10 @@ const REPO_URL = "";                       // TODO: set to your GitHub repositor
 const STORE_KEY = "unbeatable.assignments.v1";
 const THEME_KEY = "unbeatable.theme";
 const META_KEY = "unbeatable.meta.v1";      // when each site was last imported
-const LINKS_KEY = "unbeatable.links.v1";    // login page addresses the user saved (never passwords)
+const ACCOUNTS_KEY = "unbeatable.accounts.v1";   // accounts the user added: name, username, login address (never passwords)
+const PROFILE_KEY = "unbeatable.profile.v1";     // local sign-up: name + salted PBKDF2 hash (never the password)
+const UNLOCK_KEY = "unbeatable.unlocked";        // sessionStorage: this tab is logged in
+const PBKDF2_ITER = 210000;
 const SITES = ["managebac", "imath"];
 const MAX_IMPORT = 2000;
 const HOUR = 3600e3;
@@ -81,7 +84,21 @@ function saveJson(key, value) {
   try { localStorage.setItem(key, JSON.stringify(value)); } catch { setMsg("Could not save in this browser (storage is blocked or full)."); }
 }
 let meta = Object.fromEntries(Object.entries(loadJson(META_KEY)).filter(([k, v]) => SITES.includes(k) && typeof v === "string" && !Number.isNaN(Date.parse(v))));
-let links = Object.fromEntries(Object.entries(loadJson(LINKS_KEY)).filter(([k, v]) => SITES.includes(k) && httpsUrl(v)));
+let accounts = loadAccounts();
+function loadAccounts() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(ACCOUNTS_KEY) || "[]");
+    return Array.isArray(raw) ? raw.map(sanitizeAccount).filter(Boolean).slice(0, 50) : [];
+  } catch { return []; }
+}
+function sanitizeAccount(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  const site = ["managebac", "imath", "other"].includes(raw.site) ? raw.site : "other";
+  const label = str(raw.label, 60).trim() || (site === "other" ? "Other site" : PLATFORM_LABELS[site]);
+  const rawUrl = typeof raw.url === "string" ? raw.url.trim() : "";
+  return { id: str(raw.id, 40) || newId(), site, label, username: str(raw.username, 120).trim(), url: rawUrl ? httpsUrl(rawUrl) : "" };
+}
+function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(""); }
 function httpsUrl(v) {
   if (typeof v !== "string" || v.length > 500) return "";
   try { const u = new URL(v.trim()); return u.protocol === "https:" && u.hostname.includes(".") ? u.href : ""; } catch { return ""; }
@@ -279,6 +296,8 @@ function siteState(st, now = Date.now()) {
 
 function renderRail() {
   const now = Date.now();
+  const profile = loadJson(PROFILE_KEY);
+  $("#who").textContent = profile.name ? `Signed in as ${profile.name}` : "";
   $("#rail-accounts").replaceChildren(...SITES.map((site) => {
     const st = siteStats(site, now), state = siteState(st, now);
     const text = state === "off" ? "Nothing imported yet" : `${st.open} open, ${agoText(st.at, now)}`;
@@ -290,55 +309,93 @@ function renderRail() {
 
 function renderAccounts() {
   const now = Date.now();
-  const cards = SITES.map((site) => {
-    const st = siteStats(site, now), state = siteState(st, now);
-    const stat = (n, label, cls = "") => el("div", { class: cls }, el("b", { text: String(n) }), el("span", { text: label }));
-    const remove = el("button", { type: "button", class: "btn danger", text: `Remove ${PLATFORM_LABELS[site]} homework` });
-    remove.disabled = !st.total;
-    remove.addEventListener("click", () => {
-      if (!confirm(`Remove the ${st.total} ${PLATFORM_LABELS[site]} items from this browser? Your desktop app is not affected.`)) return;
-      items = items.filter((i) => i.platform !== site);
-      delete meta[site];
-      saveItems(); saveJson(META_KEY, meta);
-      render();
-      setMsg(`${PLATFORM_LABELS[site]} homework was removed from this browser.`);
+  const cards = accounts.map((acct) => {
+    const known = SITES.includes(acct.site);
+    const st = known ? siteStats(acct.site, now) : null, state = st ? siteState(st, now) : "off";
+    const bits = [acct.username, acct.url ? new URL(acct.url).host : ""].filter(Boolean).join("   ");
+    const actions = el("div", { class: "actions" });
+    if (acct.url) actions.append(el("a", { class: "btn primary", href: acct.url, rel: "noopener noreferrer", target: "_blank", text: "Open login page" }));
+    if (known) {
+      actions.append(el("a", { class: "btn", href: "#/more", text: "Import a file" }));
+      const rm = el("button", { type: "button", class: "btn danger", text: `Remove ${PLATFORM_LABELS[acct.site]} homework` });
+      rm.disabled = !st.total;
+      rm.addEventListener("click", () => {
+        if (!confirm(`Remove the ${st.total} ${PLATFORM_LABELS[acct.site]} items from this browser? Your desktop app is not affected.`)) return;
+        items = items.filter((i) => i.platform !== acct.site);
+        delete meta[acct.site];
+        saveItems(); saveJson(META_KEY, meta);
+        render();
+        setMsg(`${PLATFORM_LABELS[acct.site]} homework was removed from this browser.`);
+      });
+      actions.append(rm);
+    }
+    const edit = el("button", { type: "button", class: "btn", text: "Edit" });
+    edit.addEventListener("click", () => openAccountDialog(acct));
+    const del = el("button", { type: "button", class: "btn danger", text: "Remove account" });
+    del.addEventListener("click", () => {
+      if (!confirm(`Remove the account “${acct.label}” from this browser? Homework already imported stays.`)) return;
+      accounts = accounts.filter((x) => x.id !== acct.id);
+      saveJson(ACCOUNTS_KEY, accounts);
+      renderPages();
+      setMsg("Account removed.");
     });
-    const goImport = el("a", { class: "btn", href: "#/more", text: "Import a file" });
-    return el("div", { class: "card" },
-      el("h2", {}, el("span", { class: `dot ${state}` }), document.createTextNode(PLATFORM_LABELS[site])),
-      el("p", { class: "muted", text: st.total ? `${agoText(st.at, now)[0].toUpperCase()}${agoText(st.at, now).slice(1)}.` : "Nothing imported yet. Sync in the desktop app, export, then import the file." }),
-      el("div", { class: "stats" }, stat(st.open, "open"), stat(st.soon, "due in 24 h"), stat(st.late, "overdue", st.late ? "late" : ""), stat(st.total, "in total")),
-      el("div", { class: "actions" }, goImport, remove));
+    actions.append(edit, del);
+    const children = [el("h2", {}, el("span", { class: `dot ${state}` }), document.createTextNode(acct.label)),
+      el("p", { class: "muted", text: bits || "No username or login address saved." })];
+    if (st) {
+      const stat = (n, label, cls = "") => el("div", { class: cls }, el("b", { text: String(n) }), el("span", { text: label }));
+      children.push(el("p", { class: "muted small", text: agoText(st.at, now)[0].toUpperCase() + agoText(st.at, now).slice(1) + "." }),
+        el("div", { class: "stats" }, stat(st.open, "open"), stat(st.soon, "due in 24 h"), stat(st.late, "overdue", st.late ? "late" : ""), stat(st.total, "in total")));
+    }
+    children.push(actions);
+    return el("div", { class: "card" }, ...children);
   });
+  if (!cards.length) cards.push(el("div", { class: "card" }, el("h2", { text: "No accounts yet" }),
+    el("p", { class: "muted", text: "Add your ManageBac, iMath or any other site to keep its name, username and login page here." })));
   const manual = items.filter((i) => i.platform === "manual").length;
   if (manual) cards.push(el("p", { class: "muted", text: `Plus ${manual} ${manual === 1 ? "item" : "items"} you added by hand.` }));
   $("#accounts").replaceChildren(...cards);
 }
 
 function renderLogins() {
-  // Built once per visit; rebuilding on every minute-tick would wipe what the user is typing.
-  if ($("#logins").dataset.built && !renderLogins.force) return;
-  renderLogins.force = false;
-  $("#logins").dataset.built = "1";
-  $("#logins").replaceChildren(...SITES.map((site) => {
-    const input = el("input", { type: "url", placeholder: "https://… (your school's login page)", "aria-label": `${PLATFORM_LABELS[site]} login page address`, autocomplete: "off", spellcheck: "false" });
-    input.value = links[site] || "";
-    const msg = el("p", { class: "muted small", role: "status", text: links[site] ? "" : "No address saved yet." });
-    const open = el("a", { class: "btn primary", rel: "noopener noreferrer", target: "_blank", text: `Open ${PLATFORM_LABELS[site]} login` });
-    const sync = () => { if (links[site]) { open.href = links[site]; open.hidden = false; } else { open.removeAttribute("href"); open.hidden = true; } };
-    sync();
-    const save = el("button", { type: "button", class: "btn", text: "Save address" });
-    save.addEventListener("click", () => {
-      const raw = input.value.trim();
-      if (!raw) { delete links[site]; saveJson(LINKS_KEY, links); sync(); msg.textContent = "Address removed."; return; }
-      const ok = httpsUrl(raw);
-      if (!ok) { msg.textContent = "That needs to be a full https:// address, like https://yourschool.example/login."; return; }
-      links[site] = ok; input.value = ok; saveJson(LINKS_KEY, links); sync(); msg.textContent = "Saved in this browser.";
-    });
-    return el("div", { class: "card" }, el("h2", { text: PLATFORM_LABELS[site] }),
-      el("div", { class: "linkform" }, input, save), msg, el("div", { class: "actions" }, open));
-  }));
+  const rows = accounts.map((acct) => el("div", { class: "card" }, el("h2", { text: acct.label }),
+    el("p", { class: "muted", text: [acct.username, acct.url ? new URL(acct.url).host : ""].filter(Boolean).join("   ") || "No login address saved for this account." }),
+    el("div", { class: "actions" }, acct.url
+      ? el("a", { class: "btn primary", href: acct.url, rel: "noopener noreferrer", target: "_blank", text: `Open ${acct.label} login` })
+      : (() => { const b = el("button", { type: "button", class: "btn", text: "Add a login address" }); b.addEventListener("click", () => openAccountDialog(acct)); return b; })())));
+  if (!rows.length) rows.push(el("div", { class: "card" }, el("h2", { text: "No accounts yet" }),
+    el("p", { class: "muted", text: "Add an account first, then open its login page from here." }),
+    (() => { const b = el("button", { type: "button", class: "btn primary", text: "Add account" }); b.addEventListener("click", () => openAccountDialog()); return el("div", { class: "actions" }, b); })()));
+  $("#logins").replaceChildren(...rows);
 }
+
+/* ------------------------------------------------------------- add / edit account */
+const dlg = $("#acct-dialog");
+let editingId = "";
+function openAccountDialog(acct) {
+  editingId = acct ? acct.id : "";
+  $("#acct-title").textContent = acct ? "Edit account" : "Add account";
+  $("#a-site").value = acct ? acct.site : "managebac";
+  $("#a-name").value = acct ? acct.label : "";
+  $("#a-user").value = acct ? acct.username : "";
+  $("#a-url").value = acct ? acct.url : "";
+  $("#a-error").textContent = "";
+  dlg.showModal();
+  $("#a-name").focus();
+}
+$("#a-cancel").addEventListener("click", () => dlg.close());
+$("#acct-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const rawUrl = $("#a-url").value.trim();
+  if (rawUrl && !httpsUrl(rawUrl)) { $("#a-error").textContent = "The login address needs to be a full https:// address, like https://yourschool.example/login."; return; }
+  const acct = sanitizeAccount({ id: editingId, site: $("#a-site").value, label: $("#a-name").value, username: $("#a-user").value, url: rawUrl });
+  if (editingId) accounts = accounts.map((x) => (x.id === editingId ? acct : x)); else accounts.push(acct);
+  saveJson(ACCOUNTS_KEY, accounts);
+  dlg.close();
+  renderPages();
+  setMsg(editingId ? "Account saved." : "Account added.");
+});
+for (const id of ["#add-account", "#add-account-rail"]) $(id).addEventListener("click", () => openAccountDialog());
 
 function renderPages() {
   renderRail();
@@ -377,11 +434,10 @@ $("#export-btn").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $("#clear-btn").addEventListener("click", () => {
-  if (confirm("Delete all homework, import times and saved login addresses from this browser?")) {
-    items = []; meta = {}; links = {};
-    saveItems(); saveJson(META_KEY, meta); saveJson(LINKS_KEY, links);
+  if (confirm("Delete all homework, import times and accounts from this browser? Your profile stays.")) {
+    items = []; meta = {}; accounts = [];
+    saveItems(); saveJson(META_KEY, meta); saveJson(ACCOUNTS_KEY, accounts);
     setMsg("Everything was deleted from this browser.");
-    renderLogins.force = true;
     render();
   }
 });
@@ -398,5 +454,75 @@ $("#add-form").addEventListener("submit", (event) => {
   setMsg("Added. It is on the Homework page.");
 });
 
-showRoute();
-render();
+/* ------------------------------------------------------- sign up / log in (a local lock) */
+const gate = $("#gate"), shell = $("#shell");
+const b64 = (bytes) => btoa(String.fromCharCode(...bytes));
+const unb64 = (text) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+async function hashPassword(password, salt, iter = PBKDF2_ITER) {
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt, iterations: iter }, key, 256));
+}
+function sameBytes(a, b) { let d = a.length ^ b.length; for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i]; return d === 0; }
+let gateMode = "signup", failures = 0;
+function showGate(mode) {
+  gateMode = mode;
+  shell.hidden = true; gate.hidden = false;
+  const signup = mode === "signup", profile = loadJson(PROFILE_KEY);
+  $("#gate-title").textContent = signup ? "Create your profile" : "Log in";
+  $("#gate-text").textContent = signup ? "Sign up once to protect this browser's UNBEATABLE. Pick a password of at least 8 characters; nothing leaves this device."
+    : `Welcome back${profile.name ? `, ${profile.name}` : ""}.`;
+  $("#g-name").hidden = !signup; $("#g-pass2").hidden = !signup; $("#g-reset").hidden = signup;
+  $("#g-submit").textContent = signup ? "Sign up" : "Log in";
+  $("#g-pass").autocomplete = signup ? "new-password" : "current-password";
+  $("#g-error").textContent = window.isSecureContext && crypto.subtle ? "" : "Sign-up needs a secure page (https:// or localhost).";
+  $("#g-pass").value = ""; $("#g-pass2").value = "";
+  (signup ? $("#g-name") : $("#g-pass")).focus();
+}
+function startApp() {
+  try { sessionStorage.setItem(UNLOCK_KEY, "1"); } catch { /* ignore */ }
+  gate.hidden = true; shell.hidden = false;
+  showRoute();
+  render();
+}
+$("#gate-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const err = $("#g-error"), pass = $("#g-pass").value;
+  if (!(window.isSecureContext && crypto.subtle)) return;
+  if (gateMode === "signup") {
+    const name = $("#g-name").value.trim();
+    if (!name) { err.textContent = "Please enter your name."; return; }
+    if (pass.length < 8) { err.textContent = "Use at least 8 characters for the password."; return; }
+    if (pass !== $("#g-pass2").value) { err.textContent = "The two passwords are not the same."; return; }
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const hash = await hashPassword(pass, salt);
+    saveJson(PROFILE_KEY, { name: name.slice(0, 60), salt: b64(salt), hash: b64(hash), iter: PBKDF2_ITER });
+    return startApp();
+  }
+  const profile = loadJson(PROFILE_KEY);
+  try {
+    const ok = sameBytes(await hashPassword(pass, unb64(profile.salt), profile.iter || PBKDF2_ITER), unb64(profile.hash));
+    if (ok) { failures = 0; return startApp(); }
+  } catch { /* damaged profile: fall through to the same message */ }
+  failures += 1;
+  err.textContent = "That password is not right.";
+  $("#g-submit").disabled = true;                                    // slow down guessing: 1 s, 2 s, ... up to 8 s
+  setTimeout(() => { $("#g-submit").disabled = false; }, Math.min(8000, 1000 * failures));
+  $("#g-pass").value = ""; $("#g-pass").focus();
+});
+$("#g-reset").addEventListener("click", () => {
+  if (!confirm("Reset this browser? This deletes your profile, accounts and all homework stored here. Your desktop app is not affected.")) return;
+  for (const k of [PROFILE_KEY, ACCOUNTS_KEY, META_KEY, STORE_KEY]) { try { localStorage.removeItem(k); } catch { /* ignore */ } }
+  items = []; meta = {}; accounts = []; failures = 0;
+  showGate("signup");
+});
+$("#logout").addEventListener("click", () => {
+  try { sessionStorage.removeItem(UNLOCK_KEY); } catch { /* ignore */ }
+  showGate("login");
+});
+
+(function boot() {
+  const hasProfile = typeof loadJson(PROFILE_KEY).hash === "string";
+  let unlocked = false;
+  try { unlocked = sessionStorage.getItem(UNLOCK_KEY) === "1"; } catch { /* ignore */ }
+  if (hasProfile && unlocked) startApp(); else showGate(hasProfile ? "login" : "signup");
+})();

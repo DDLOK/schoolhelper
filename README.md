@@ -107,9 +107,15 @@ passwords to a server. Logging in and syncing stay in the desktop app. To see yo
 **Export for web** in the desktop app, then **Import a file** on the site. Imported data is kept only in that browser's
 localStorage. You can also add homework by hand and mark things done there.
 
-A sidebar holds the pages: **Homework** (the agenda), **Accounts** (per site: open, due in 24 h, overdue, and when it was last
-imported), **Logins** (save your own https login-page address per site and open it; no usernames or passwords are asked
-for or stored) and **More** (import, export, add by hand, delete everything).
+The site opens with a **sign-up / log-in screen**. It is a local lock: the name and a salted PBKDF2-SHA256 hash of your password
+are stored in this browser only, never the password. It keeps people at the screen out; your homework list in this browser's
+storage is not encrypted. "Forgot the password" resets the browser (deletes the profile and everything stored here).
+
+A sidebar holds the pages: **Homework** (the agenda), **Accounts** (add ManageBac, iMath or any other site with a name, optional
+username and an https login-page address; per site: open, due in 24 h, overdue and when it was last imported), **Logins**
+(open any saved account's official login page) and **More** (import, export, add by hand, delete everything). The website
+cannot log in to the sites for you and never asks for or stores a site password: to log in and check homework automatically,
+use **Add account** in the desktop app.
 
 Try it locally:
 

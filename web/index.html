@@ -9,14 +9,34 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <div class="shell">
+  <section id="gate" class="gate" aria-labelledby="gate-title" hidden>
+    <div class="gate-card">
+      <div class="brand"><img class="logo" src="favicon.svg" alt="" width="30" height="30"><span class="brand-name">UNBEATABLE</span></div>
+      <h1 id="gate-title">Create your profile</h1>
+      <p id="gate-text" class="muted"></p>
+      <form id="gate-form" class="gate-form" autocomplete="off">
+        <input id="g-name" type="text" maxlength="60" placeholder="Your name" aria-label="Your name" autocomplete="username">
+        <input id="g-pass" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password">
+        <input id="g-pass2" type="password" placeholder="Repeat password" aria-label="Repeat password" autocomplete="new-password">
+        <p id="g-error" class="error" role="alert"></p>
+        <button id="g-submit" class="btn primary" type="submit">Sign up</button>
+      </form>
+      <button id="g-reset" class="quiet" type="button">Forgot the password? Reset this browser</button>
+      <p class="muted small">This profile lives only in this browser. It is a lock for the screen, not an online account, and
+        your homework list is not encrypted in this browser's storage.</p>
+    </div>
+  </section>
+
+  <div class="shell" id="shell" hidden>
     <aside class="rail" aria-label="Sidebar">
       <div class="brand"><img class="logo" src="favicon.svg" alt="" width="30" height="30"><span id="brand-name">UNBEATABLE</span></div>
-      <p class="muted small rail-note">Runs in your browser. Nothing is sent anywhere.</p>
+      <p id="who" class="muted small rail-note"></p>
       <div id="rail-accounts" class="rail-accounts" aria-label="Accounts"></div>
+      <button id="add-account-rail" class="btn primary" type="button">Add account</button>
       <nav id="nav" class="nav" aria-label="Pages"></nav>
       <div class="rail-foot">
         <button id="theme-toggle" class="quiet" type="button" aria-label="Switch between light and dark theme">Theme</button>
+        <button id="logout" class="quiet" type="button">Log out</button>
         <a id="src-link" class="quiet" href="#" rel="noopener noreferrer" target="_blank">Source code</a>
       </div>
     </aside>
@@ -39,16 +59,16 @@
       </section>
 
       <section id="page-accounts" class="page" hidden>
-        <h1 class="page-title">Accounts</h1>
-        <p class="muted">What this browser holds for each site. The list comes from the desktop app's export, so a site is as fresh as your last import.</p>
+        <div class="titlebar"><h1 class="page-title">Accounts</h1><button id="add-account" class="btn primary" type="button">Add account</button></div>
+        <p class="muted">Your ManageBac, iMath and other accounts. This website cannot log in to them for you: it keeps the name, username and login
+          address, and opens the real login page. Passwords are never asked for or stored here.</p>
         <div id="accounts" class="cards"></div>
       </section>
 
       <section id="page-logins" class="page" hidden>
         <h1 class="page-title">Logins</h1>
-        <p class="muted">Save the address of your own login page for each site and open it from here. This website never asks for
-          a username or password and never stores one. Passwords live in the desktop app (Windows Credential Manager)
-          or in your browser's password manager.</p>
+        <p class="muted">Open the official login page of any account you added. To have the app log in and check your homework by itself, use the
+          UNBEATABLE desktop app (passwords stay in Windows Credential Manager).</p>
         <div id="logins" class="cards"></div>
       </section>
 
@@ -80,6 +100,21 @@
       </section>
     </main>
   </div>
+
+  <dialog id="acct-dialog" aria-labelledby="acct-title">
+    <form id="acct-form" class="dialog-form">
+      <h2 id="acct-title">Add account</h2>
+      <label>Site
+        <select id="a-site"><option value="managebac">ManageBac</option><option value="imath">iMath</option><option value="other">Other site</option></select>
+      </label>
+      <label>Name <input id="a-name" type="text" maxlength="60" placeholder="e.g. My school ManageBac"></label>
+      <label>Username or e-mail (optional) <input id="a-user" type="text" maxlength="120" autocomplete="off" spellcheck="false"></label>
+      <label>Login page address <input id="a-url" type="url" maxlength="500" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+      <p class="muted small">No password is asked for or saved by this website.</p>
+      <p id="a-error" class="error" role="alert"></p>
+      <div class="actions"><button class="btn primary" type="submit">Save account</button><button id="a-cancel" class="btn" type="button">Cancel</button></div>
+    </form>
+  </dialog>
   <script type="module" src="app.js"></script>
 </body>
 </html>
