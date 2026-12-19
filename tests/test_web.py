@@ -170,18 +170,38 @@ def test_website_end_to_end(site, tmp_path):
         assert card.locator(".stats b").nth(3).inner_text() == "2"                   # the 2 ManageBac items
         link = card.locator("a:has-text('Open login page')")
         assert link.get_attribute("href") == "https://school.example/login" and link.get_attribute("rel") == "noopener noreferrer"
+        page.click("#add-account")                                                   # iMath has two logins
+        page.select_option("#a-site", "imath")
+        assert page.locator("#a-student").is_visible() and "Portal" in page.inner_text("#a-user-label")
+        page.fill("#a-name", "iMath")
+        page.fill("#a-user", "portal-user")
+        page.fill("#a-url", "https://portal.example/login")
+        page.fill("#a-suser", "kid-user")
+        page.fill("#a-surl", "https://student.example/login")
+        page.click("#acct-form button[type=submit]")
+        page.wait_for_selector("#accounts .card:has-text('iMath')")
+        im = page.locator("#accounts .card:has-text('Student: kid-user')")
+        assert "Portal: portal-user" in im.inner_text()
+        assert im.locator("a:has-text('Open portal login')").get_attribute("href") == "https://portal.example/login"
+        assert im.locator("a:has-text('Open student login')").get_attribute("href") == "https://student.example/login"
+        page.click("#add-account")
+        page.select_option("#a-site", "managebac")
+        assert page.locator("#a-student").is_hidden()                                # one login only
+        page.click("#a-cancel")
         page.click("#add-account")                                                   # "and more": any other site
         page.select_option("#a-site", "other")
         page.fill("#a-name", "Library")
         page.fill("#a-url", "https://library.example/")
         page.click("#acct-form button[type=submit]")
         page.wait_for_selector("#accounts .card:has-text('Library')")
-        assert page.locator("#accounts .card").count() == 2
+        assert page.locator("#accounts .card").count() == 3
         stored_accounts = page.evaluate("localStorage.getItem('unbeatable.accounts.v1')")
         assert "password" not in stored_accounts.lower()                             # never a password
         page.click("#nav a[data-route=logins]")
         page.wait_for_selector("#logins .card")
-        assert page.locator("#logins a:has-text('Open School ManageBac login')").count() == 1
+        assert page.locator("#logins .card:has-text('School ManageBac') a:has-text('Open login page')").count() == 1
+        two = page.locator("#logins .card:has-text('Student: kid-user')")
+        assert two.locator("a").count() == 2 and two.locator("a").nth(0).inner_text() == "Open portal login"   # portal first
         assert "imported just now" in page.locator("#rail-accounts").inner_text()
 
         page.click("#nav a[data-route=more]")
@@ -197,7 +217,9 @@ def test_website_end_to_end(site, tmp_path):
         page.click("#nav a[data-route=accounts]")
         page.wait_for_selector("#accounts .card")
         page.locator("#accounts button:has-text('Remove account')").first.click()    # confirm() dialog accepted
-        assert page.locator("#accounts .card").count() == 1
+        assert page.locator("#accounts .card").count() == 2
+        page.locator("#accounts button:has-text('Remove account')").first.click()
+        page.wait_for_function("document.querySelectorAll('#accounts .card').length === 1")
         page.locator("#accounts button:has-text('Remove account')").first.click()
         page.wait_for_selector("#accounts .card:has-text('No accounts yet')")
 

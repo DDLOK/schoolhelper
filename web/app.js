@@ -96,7 +96,10 @@ function sanitizeAccount(raw) {
   const site = ["managebac", "imath", "other"].includes(raw.site) ? raw.site : "other";
   const label = str(raw.label, 60).trim() || (site === "other" ? "Other site" : PLATFORM_LABELS[site]);
   const rawUrl = typeof raw.url === "string" ? raw.url.trim() : "";
-  return { id: str(raw.id, 40) || newId(), site, label, username: str(raw.username, 120).trim(), url: rawUrl ? httpsUrl(rawUrl) : "" };
+  const sUrl = typeof raw.studentUrl === "string" ? raw.studentUrl.trim() : "";
+  const two = site === "imath";                       // only iMath has a second (student) login
+  return { id: str(raw.id, 40) || newId(), site, label, username: str(raw.username, 120).trim(), url: rawUrl ? httpsUrl(rawUrl) : "",
+    studentUsername: two ? str(raw.studentUsername, 120).trim() : "", studentUrl: two && sUrl ? httpsUrl(sUrl) : "" };
 }
 function newId() { return Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join(""); }
 function httpsUrl(v) {
@@ -307,14 +310,26 @@ function renderRail() {
   }));
 }
 
+const hostOf = (u) => { try { return new URL(u).host; } catch { return ""; } };
+function accountBits(acct) {
+  const two = acct.site === "imath";
+  return [acct.username ? `${two ? "Portal: " : ""}${acct.username}` : "", acct.studentUsername ? `Student: ${acct.studentUsername}` : "",
+    acct.url ? hostOf(acct.url) : ""].filter(Boolean).join("   ");
+}
+function loginLinks(acct) {            // [[href, button text], ...]; iMath: portal first, then student
+  const out = [];
+  if (acct.url) out.push([acct.url, acct.site === "imath" ? "Open portal login" : "Open login page"]);
+  if (acct.studentUrl) out.push([acct.studentUrl, "Open student login"]);
+  return out;
+}
 function renderAccounts() {
   const now = Date.now();
   const cards = accounts.map((acct) => {
     const known = SITES.includes(acct.site);
     const st = known ? siteStats(acct.site, now) : null, state = st ? siteState(st, now) : "off";
-    const bits = [acct.username, acct.url ? new URL(acct.url).host : ""].filter(Boolean).join("   ");
+    const bits = accountBits(acct);
     const actions = el("div", { class: "actions" });
-    if (acct.url) actions.append(el("a", { class: "btn primary", href: acct.url, rel: "noopener noreferrer", target: "_blank", text: "Open login page" }));
+    for (const [href, text] of loginLinks(acct)) actions.append(el("a", { class: "btn primary", href, rel: "noopener noreferrer", target: "_blank", text }));
     if (known) {
       actions.append(el("a", { class: "btn", href: "#/more", text: "Import a file" }));
       const rm = el("button", { type: "button", class: "btn danger", text: `Remove ${PLATFORM_LABELS[acct.site]} homework` });
@@ -358,11 +373,13 @@ function renderAccounts() {
 }
 
 function renderLogins() {
-  const rows = accounts.map((acct) => el("div", { class: "card" }, el("h2", { text: acct.label }),
-    el("p", { class: "muted", text: [acct.username, acct.url ? new URL(acct.url).host : ""].filter(Boolean).join("   ") || "No login address saved for this account." }),
-    el("div", { class: "actions" }, acct.url
-      ? el("a", { class: "btn primary", href: acct.url, rel: "noopener noreferrer", target: "_blank", text: `Open ${acct.label} login` })
-      : (() => { const b = el("button", { type: "button", class: "btn", text: "Add a login address" }); b.addEventListener("click", () => openAccountDialog(acct)); return b; })())));
+  const rows = accounts.map((acct) => {
+    const links = loginLinks(acct);
+    const actions = el("div", { class: "actions" }, ...links.map(([href, text], i) => el("a", { class: i ? "btn" : "btn primary", href, rel: "noopener noreferrer", target: "_blank", text })));
+    if (!links.length) { const b = el("button", { type: "button", class: "btn", text: "Add a login address" }); b.addEventListener("click", () => openAccountDialog(acct)); actions.append(b); }
+    return el("div", { class: "card" }, el("h2", { text: acct.label }),
+      el("p", { class: "muted", text: accountBits(acct) || "No login address saved for this account." }), actions);
+  });
   if (!rows.length) rows.push(el("div", { class: "card" }, el("h2", { text: "No accounts yet" }),
     el("p", { class: "muted", text: "Add an account first, then open its login page from here." }),
     (() => { const b = el("button", { type: "button", class: "btn primary", text: "Add account" }); b.addEventListener("click", () => openAccountDialog()); return el("div", { class: "actions" }, b); })()));
@@ -379,16 +396,28 @@ function openAccountDialog(acct) {
   $("#a-name").value = acct ? acct.label : "";
   $("#a-user").value = acct ? acct.username : "";
   $("#a-url").value = acct ? acct.url : "";
+  $("#a-suser").value = acct ? acct.studentUsername : "";
+  $("#a-surl").value = acct ? acct.studentUrl : "";
   $("#a-error").textContent = "";
+  syncDialogSite();
   dlg.showModal();
   $("#a-name").focus();
 }
+function syncDialogSite() {
+  const two = $("#a-site").value === "imath";
+  $("#a-student").hidden = !two;
+  $("#a-user-label").textContent = two ? "Portal username (optional)" : "Username or e-mail (optional)";
+  $("#a-url-label").textContent = two ? "Portal login page address" : "Login page address";
+}
+$("#a-site").addEventListener("change", syncDialogSite);
 $("#a-cancel").addEventListener("click", () => dlg.close());
 $("#acct-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const rawUrl = $("#a-url").value.trim();
-  if (rawUrl && !httpsUrl(rawUrl)) { $("#a-error").textContent = "The login address needs to be a full https:// address, like https://yourschool.example/login."; return; }
-  const acct = sanitizeAccount({ id: editingId, site: $("#a-site").value, label: $("#a-name").value, username: $("#a-user").value, url: rawUrl });
+  const rawStudentUrl = $("#a-surl").value.trim();
+  if ((rawUrl && !httpsUrl(rawUrl)) || (rawStudentUrl && !httpsUrl(rawStudentUrl))) { $("#a-error").textContent = "A login address needs to be a full https:// address, like https://yourschool.example/login."; return; }
+  const acct = sanitizeAccount({ id: editingId, site: $("#a-site").value, label: $("#a-name").value, username: $("#a-user").value, url: rawUrl,
+    studentUsername: $("#a-suser").value, studentUrl: rawStudentUrl });
   if (editingId) accounts = accounts.map((x) => (x.id === editingId ? acct : x)); else accounts.push(acct);
   saveJson(ACCOUNTS_KEY, accounts);
   dlg.close();

@@ -112,7 +112,7 @@ are stored in this browser only, never the password. It keeps people at the scre
 storage is not encrypted. "Forgot the password" resets the browser (deletes the profile and everything stored here).
 
 A sidebar holds the pages: **Homework** (the agenda), **Accounts** (add ManageBac, iMath or any other site with a name, optional
-username and an https login-page address; per site: open, due in 24 h, overdue and when it was last imported), **Logins**
+username and an https login-page address; iMath has two logins, so it also takes the student username and the student login page; per site: open, due in 24 h, overdue and when it was last imported), **Logins**
 (open any saved account's official login page) and **More** (import, export, add by hand, delete everything). The website
 cannot log in to the sites for you and never asks for or stores a site password: to log in and check homework automatically,
 use **Add account** in the desktop app.

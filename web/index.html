@@ -108,8 +108,13 @@
         <select id="a-site"><option value="managebac">ManageBac</option><option value="imath">iMath</option><option value="other">Other site</option></select>
       </label>
       <label>Name <input id="a-name" type="text" maxlength="60" placeholder="e.g. My school ManageBac"></label>
-      <label>Username or e-mail (optional) <input id="a-user" type="text" maxlength="120" autocomplete="off" spellcheck="false"></label>
-      <label>Login page address <input id="a-url" type="url" maxlength="500" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+      <label><span id="a-user-label">Username or e-mail (optional)</span> <input id="a-user" type="text" maxlength="120" autocomplete="off" spellcheck="false"></label>
+      <label><span id="a-url-label">Login page address</span> <input id="a-url" type="url" maxlength="500" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+      <div id="a-student" class="dialog-form student" hidden>
+        <p class="muted small">iMath has two logins: the school portal first, then the student account.</p>
+        <label>Student username (optional) <input id="a-suser" type="text" maxlength="120" autocomplete="off" spellcheck="false"></label>
+        <label>Student login page address (only if it is a separate page) <input id="a-surl" type="url" maxlength="500" placeholder="https://…" autocomplete="off" spellcheck="false"></label>
+      </div>
       <p class="muted small">No password is asked for or saved by this website.</p>
       <p id="a-error" class="error" role="alert"></p>
       <div class="actions"><button class="btn primary" type="submit">Save account</button><button id="a-cancel" class="btn" type="button">Cancel</button></div>
