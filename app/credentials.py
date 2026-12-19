@@ -22,9 +22,12 @@ class SiteCredentials:
     username: str                 # ManageBac: e-mail; iMath: login name
     password: str
     subdomain: str = ""           # ManageBac school subdomain (empty for iMath)
+    student_username: str = ""    # iMath only: the second (student) login after the portal login
+    student_password: str = ""
 
     def __repr__(self) -> str:    # never print the password
-        return f"SiteCredentials(username={self.username!r}, subdomain={self.subdomain!r}, password=***)"
+        return (f"SiteCredentials(username={self.username!r}, subdomain={self.subdomain!r}, password=***, "
+                f"student_username={self.student_username!r}, student_password=***)")
 
 
 class CredentialStore:
@@ -60,15 +63,19 @@ class CredentialStore:
         try:
             data = json.loads(raw)
             creds = SiteCredentials(
-                username=data.get("username", ""), password=data.get("password", ""), subdomain=data.get("subdomain", "")
+                username=data.get("username", ""), password=data.get("password", ""),
+                subdomain=data.get("subdomain", ""), student_username=data.get("student_username", ""),
+                student_password=data.get("student_password", ""),
             )
         except (ValueError, TypeError, AttributeError):
             return None
         register_secret(creds.password)
+        register_secret(creds.student_password)
         return creds
 
     def set(self, platform: str, creds: SiteCredentials) -> None:
         register_secret(creds.password)
+        register_secret(creds.student_password)
         self._set(platform, json.dumps(asdict(creds)))
 
     def delete(self, platform: str) -> None:

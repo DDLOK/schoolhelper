@@ -1,7 +1,5 @@
-"""ManageBac reader. READ-ONLY: it only navigates and reads; the session blocks every non-GET request.
-
-All URLs/selectors come from site_config.MANAGEBAC (UNVERIFIED until you fill them in).
-"""
+"""Reads the homework list of ManageBac or iMath. READ-ONLY: it only navigates and reads; the session blocks every
+non-GET request. Both sites share this flow; what differs lives in site_config.py (URLs, selectors, login steps)."""
 
 from __future__ import annotations
 
@@ -10,13 +8,13 @@ from typing import Callable, Optional
 
 from playwright.sync_api import Error as PlaywrightError
 
-from app.constants import PLATFORM_MANAGEBAC, STATUS_DONE
+from app.constants import PLATFORM_LABELS, STATUS_DONE
 from app.errors import NotConfigured, SiteError
 from app.models import Assignment
 from app.scrapers.base import SiteSession
 from app.scrapers.common import extract_assignments
 from app.scrapers.parsing import clean
-from app.site_config import SiteConfig, missing_for_assignments
+from app.site_config import missing_for_assignments
 
 log = logging.getLogger(__name__)
 
@@ -25,20 +23,21 @@ MAX_DETAIL_PAGES = 80
 
 def fetch_assignments(session: SiteSession, progress: Optional[Callable[[str], None]] = None) -> list[Assignment]:
     say = progress or (lambda _m: None)
-    cfg: SiteConfig = session.cfg
+    cfg = session.cfg
+    label = PLATFORM_LABELS.get(session.platform, session.platform)
     missing = missing_for_assignments(cfg)
     if missing:
-        raise NotConfigured(PLATFORM_MANAGEBAC, "the task list is not configured yet — fill in "
-                                                "site_config.py: " + ", ".join(missing))
-    say("ManageBac: logging in…")
+        raise NotConfigured(session.platform, "the homework list is not configured yet — fill in "
+                                              "site_config.py: " + ", ".join(missing))
+    say(f"{label}: logging in…")
     session.ensure_logged_in()
-    say("ManageBac: reading tasks…")
-    items = extract_assignments(session, cfg.assignments, PLATFORM_MANAGEBAC)
+    say(f"{label}: checking for homework…")
+    items = extract_assignments(session, cfg.assignments, session.platform)
     d = cfg.detail
     if d.fetch_details and (d.description_selector or d.attachment_selector):
         todo = [a for a in items if a.url and a.status != STATUS_DONE][:MAX_DETAIL_PAGES]
         for n, a in enumerate(todo, 1):
-            say(f"ManageBac: reading task details ({n}/{len(todo)})…")
+            say(f"{label}: reading details ({n}/{len(todo)})…")
             _read_detail(session, a)
     session.save_session()
     return items
@@ -66,4 +65,4 @@ def _read_detail(session: SiteSession, a: Assignment) -> None:
                     files.append({"name": name, "url": session._abs(href)})
             a.attachments = files
     except (SiteError, PlaywrightError) as exc:
-        log.info("Could not read details for one task: %s", type(exc).__name__)
+        log.info("Could not read details for one assignment: %s", type(exc).__name__)

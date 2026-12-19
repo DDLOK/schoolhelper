@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import multiprocessing
 import sys
 
 
@@ -17,7 +16,6 @@ def run() -> int:
     from app.gui.main_window import MainWindow, make_icon
     from app.gui.theme import stylesheet
     from app.logging_setup import setup_logging
-    from app.math_engine.service import shutdown_worker
 
     setup_logging()
     app = QApplication(sys.argv)
@@ -112,10 +110,8 @@ def run() -> int:
     if not open_window():
         return 0
     code = app.exec()
-    shutdown_worker()
     return code
 
 
 if __name__ == "__main__":
-    multiprocessing.freeze_support()   # required for the maths worker process in a PyInstaller .exe
     sys.exit(run())

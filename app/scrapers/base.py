@@ -53,6 +53,10 @@ MODE_MANUAL = "manual"        # the user is driving a visible window: nothing is
 MODE_READONLY = "readonly"    # reading data: only safe methods
 
 
+def _page_key(url: str) -> str:
+    return url.split("#")[0].split("?")[0]
+
+
 class SiteSession:
     """Context manager owning one Chromium instance for one platform."""
 
@@ -80,6 +84,7 @@ class SiteSession:
         self.base_url = cfg.resolve_base_url(subdomain)
         self._allowed_hosts = self._compute_allowed_hosts()
         self._post_patterns = [re.compile(p) for p in cfg.read_only_allowed_post_url_patterns]
+        self._login_pages: set[str] = set()
 
     # ------------------------------------------------------------------ lifecycle
     def __enter__(self) -> "SiteSession":
@@ -150,17 +155,17 @@ class SiteSession:
         route.abort()
 
     def _from_login_page(self, request) -> bool:
-        """During automatic login only the login form itself may send a non-GET request.
+        """During automatic login only a login form itself may send a non-GET request.
 
-        A page that loads right after the login (the dashboard) therefore cannot POST anything, even
-        before the session has been switched to read-only mode.
+        `_login_pages` holds the pages on which this session filled in and submitted a login form (the login page,
+        and for a two-step login the student page). A page that loads right after the login (the dashboard)
+        therefore cannot POST anything, even before the session has been switched to read-only mode.
         """
         try:
             frame_url = request.frame.url
         except Exception:
             return False
-        login_url = self._abs(self.cfg.login.login_url).split("#")[0].split("?")[0]
-        if frame_url.split("#")[0].split("?")[0] == login_url:
+        if _page_key(frame_url) in self._login_pages:
             return True
         return host_of(frame_url) in {h.lower() for h in self.cfg.login.extra_login_hosts}
 
@@ -190,20 +195,6 @@ class SiteSession:
             self.page.wait_for_load_state("networkidle", timeout=8_000)
         except PlaywrightTimeout:
             pass  # chatty pages never go idle; selectors are awaited separately
-
-    def download_image(self, url: str, max_bytes: int = 5_000_000) -> Optional[tuple[bytes, str]]:
-        """GET an image with the logged-in cookies. Returns (bytes, content_type) or None. Read-only."""
-        if self._context is None or not url.lower().startswith(("http://", "https://")):
-            return None
-        try:
-            resp = self._context.request.get(url, timeout=NAV_TIMEOUT_MS)
-            ctype = (resp.headers.get("content-type") or "").split(";")[0].strip().lower()
-            if not resp.ok or not ctype.startswith("image/"):
-                return None
-            body = resp.body()
-            return (body, ctype) if 0 < len(body) <= max_bytes else None
-        except PlaywrightError:
-            return None
 
     # --------------------------------------------------------------- state probes
     def _visible(self, selector: str) -> bool:
@@ -259,21 +250,20 @@ class SiteSession:
                 "configured login host — use “Log in in a browser window”, or add the host to "
                 "extra_login_hosts in site_config.py",
             )
-        try:
-            self.page.fill(login.username_selector, self.credentials.username)
-            self.page.fill(login.password_selector, self.credentials.password)
-            self.page.click(login.submit_selector)
-        except PlaywrightTimeout:
-            raise NotConfigured(self.platform, "login form selector not found — update site_config.py "
-                                               "(username/password/submit selector)") from None
-        except PlaywrightError as exc:
-            raise self._translate(exc) from None
+        self._submit_form(login.username_selector, login.password_selector, login.submit_selector,
+                          self.credentials.username, self.credentials.password)
 
-        result = self._wait_any(
-            {"in": login.logged_in_selector, "error": login.login_error_selector,
-             "twofa": login.two_factor_selector, "captcha": login.captcha_selector},
-            LOGIN_RESULT_TIMEOUT_S,
-        )
+        student = login.student
+        has_student = bool(student.username_selector.strip())
+        outcomes = {"in": login.logged_in_selector, "error": login.login_error_selector,
+                    "twofa": login.two_factor_selector, "captcha": login.captcha_selector}
+        if has_student:
+            outcomes["student"] = student.open_selector or student.username_selector
+        result = self._wait_any(outcomes, LOGIN_RESULT_TIMEOUT_S)
+
+        if result == "student":
+            result = self._student_login(student, outcomes)
+
         if result == "in":
             self._enter_readonly()
             return
@@ -287,6 +277,45 @@ class SiteSession:
                                                    "use “Log in in a browser window”")
         raise LoginFailed(self.platform, "login failed — check password (or the logged-in marker in "
                                          "site_config.py never appeared)")
+
+    def _student_login(self, student, outcomes: dict[str, str]) -> Optional[str]:
+        """Second step of a two-step login (e.g. a school portal first, then the student account)."""
+        creds = self.credentials
+        if creds is None or not creds.student_username or not creds.student_password:
+            raise NotConfigured(self.platform, "no student login saved — add the student username and "
+                                               "password in Settings")
+        if not self.current_host_allowed():
+            raise ChallengeRequired(self.platform, "the student login page is on a host that is not a configured "
+                                                   "login host — use “Log in in a browser window”")
+        assert self.page is not None
+        try:
+            if student.open_selector:
+                self.page.click(student.open_selector)
+                if not self._wait_any({"form": student.username_selector}, LOGIN_RESULT_TIMEOUT_S):
+                    raise NotConfigured(self.platform, "student login form not found — update "
+                                                       "login.student.username_selector in site_config.py")
+        except PlaywrightTimeout:
+            raise NotConfigured(self.platform, "student login button not found — update "
+                                               "login.student.open_selector in site_config.py") from None
+        except PlaywrightError as exc:
+            raise self._translate(exc) from None
+        self._submit_form(student.username_selector, student.password_selector, student.submit_selector,
+                          creds.student_username, creds.student_password)
+        outcomes = {k: v for k, v in outcomes.items() if k != "student"}
+        return self._wait_any(outcomes, LOGIN_RESULT_TIMEOUT_S)
+
+    def _submit_form(self, user_sel: str, pass_sel: str, submit_sel: str, user: str, password: str) -> None:
+        assert self.page is not None
+        self._login_pages.add(_page_key(self.page.url))       # the POST may only come from this page
+        try:
+            self.page.fill(user_sel, user)
+            self.page.fill(pass_sel, password)
+            self.page.click(submit_sel)
+        except PlaywrightTimeout:
+            raise NotConfigured(self.platform, "login form selector not found — update site_config.py "
+                                               "(username/password/submit selector)") from None
+        except PlaywrightError as exc:
+            raise self._translate(exc) from None
 
     def _challenge_visible(self) -> bool:
         return self._visible(self.cfg.login.two_factor_selector) or self._visible(self.cfg.login.captcha_selector)

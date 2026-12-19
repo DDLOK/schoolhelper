@@ -15,7 +15,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from app.constants import PLATFORM_IMATH, PLATFORM_MANAGEBAC  # noqa: E402
 from app.context import AppContext  # noqa: E402
 from app.credentials import SiteCredentials  # noqa: E402
-from app.models import Assignment, ImathProblem  # noqa: E402
+from app.models import Assignment  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -42,7 +42,6 @@ def window(qapp, memory_keyring, data_home):
     ctx.db.replace_assignments(PLATFORM_IMATH, [
         Assignment(PLATFORM_IMATH, "9", "Quadratics", "Math", now + timedelta(days=3)),
     ])
-    ctx.db.replace_problems("imath:9", [ImathProblem("imath:9", 1, "Solve x^2 - 5x + 6 = 0", "p1")])
     ctx.settings.notifications = False
     w = MainWindow(ctx, "tester")
     w.show()
@@ -54,15 +53,33 @@ def window(qapp, memory_keyring, data_home):
 
 def test_dashboard_filters(window, qapp):
     d = window.dashboard
-    assert d.model.rowCount() == 3 and d.proxy.rowCount() == 3
+    assert d.row_count() == 3
+    assert "overdue" in d.headline.text() and "24 hours" in d.headline.text()
     d.search.setText("essay")
-    assert d.proxy.rowCount() == 1
+    assert d.row_count() == 1
     d.search.setText("")
-    d.platform_box.setCurrentIndex(d.platform_box.findData(PLATFORM_IMATH))
-    assert d.proxy.rowCount() == 1
-    d.platform_box.setCurrentIndex(0)
+    d.platform_buttons[PLATFORM_IMATH].click()
+    assert d.row_count() == 1
+    d.platform_buttons[""].click()
     d.subject_box.setCurrentIndex(d.subject_box.findData("Physics"))
-    assert d.proxy.rowCount() == 1
+    assert d.row_count() == 1
+
+
+def test_clicking_a_row_shows_its_details(window, qapp):
+    from app.gui.dashboard import HomeworkRow
+    row = window.dashboard.findChildren(HomeworkRow)[0]
+    assert not row.body.isVisibleTo(window)
+    row.body.setVisible(True)
+    assert row.body.isVisibleTo(window)
+
+
+def test_rail_shows_each_account_state(window, qapp):
+    cards = window.cards
+    assert set(cards) == {PLATFORM_MANAGEBAC, PLATFORM_IMATH}
+    assert "Not set up" in cards[PLATFORM_MANAGEBAC].state.text()
+    window.ctx.credentials.set(PLATFORM_MANAGEBAC, SiteCredentials("a@b.c", "pw", "myschool"))
+    window._refresh_cards()
+    assert "Not synced" in cards[PLATFORM_MANAGEBAC].state.text()
 
 
 def test_sync_without_accounts_gives_clear_message(window, qapp):
@@ -81,20 +98,7 @@ def test_sync_with_unconfigured_site_reports_todo_not_crash(window, qapp):
     assert not d.syncing
     text = d.banner.text()
     assert "ManageBac" in text and "site_config.py" in text
-    assert d.model.rowCount() == 3            # failed sync keeps the cached data
-
-
-def test_imath_solve_and_check(window, qapp):
-    page = window.imath
-    page.list.setCurrentRow(1)                # the cached problem
-    assert "x^2" in page.current_problem()
-    page.solve_btn.click()
-    _pump(qapp, 40, lambda: "Answer" in page.output.toPlainText())
-    assert "x = 2" in page.output.toPlainText() and "x = 3" in page.output.toPlainText()
-    page.answer.setText("x = 2 or x = 3")
-    page.check_btn.click()
-    _pump(qapp, 40, lambda: "orrect" in page.output.toPlainText())
-    assert "orrect" in page.output.toPlainText()
+    assert d.row_count() == 3                 # failed sync keeps the cached data
 
 
 def test_settings_validation(window, qapp):
@@ -107,3 +111,20 @@ def test_settings_validation(window, qapp):
     box.save_btn.click()
     assert "subdomain" in box.message.text().lower()
     assert window.ctx.credentials.get(PLATFORM_MANAGEBAC) is None
+
+
+def test_imath_settings_keep_a_separate_student_login(window, qapp):
+    box = window.settings_page.boxes[PLATFORM_IMATH]
+    box.username.setText("portal-user")
+    box.password.setText("portal-pw")
+    box.student_user.setText("kid")
+    box.student_pass.setText("kid-pw")
+    box.save_btn.click()
+    creds = window.ctx.credentials.get(PLATFORM_IMATH)
+    assert (creds.username, creds.password, creds.student_username, creds.student_password) == \
+        ("portal-user", "portal-pw", "kid", "kid-pw")
+    box.student_pass.setText("")
+    box.student_user.setText("other")
+    box.save_btn.click()                                   # new student name, no password to reuse -> refused
+    assert window.ctx.credentials.get(PLATFORM_IMATH).student_username == "kid"
+    assert "student password" in box.message.text().lower()

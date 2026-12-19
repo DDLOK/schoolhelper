@@ -33,9 +33,6 @@ def sessions_dir() -> Path:
     return _sub("sessions")
 
 
-def images_dir() -> Path:
-    return _sub("images")
-
 
 def logs_dir() -> Path:
     return _sub("logs")

@@ -9,7 +9,7 @@ import logging
 from dataclasses import dataclass, field
 from typing import Callable, Mapping, Optional
 
-from app.constants import ALL_PLATFORMS, PLATFORM_IMATH, PLATFORM_LABELS, PLATFORM_MANAGEBAC
+from app.constants import ALL_PLATFORMS, PLATFORM_LABELS, PLATFORM_MANAGEBAC
 from app.credentials import CredentialStore, SiteCredentials
 from app.db import Database
 from app.errors import (
@@ -20,7 +20,7 @@ from app.errors import (
     NotConfigured,
     SiteError,
 )
-from app.scrapers import imath, managebac
+from app.scrapers import homework
 from app.scrapers.base import SiteSession
 from app.session_store import SessionStore
 from app.site_config import SITE_CONFIGS, SiteConfig, missing_for_assignments, missing_for_login
@@ -82,22 +82,11 @@ class SyncService:
             creds = self._creds(platform, required=True)
             self._precheck(platform, cfg)
             with SiteSession(cfg, creds, self.sessions, headless=headless, should_cancel=should_cancel) as session:
-                if platform == PLATFORM_MANAGEBAC:
-                    items = managebac.fetch_assignments(session, progress)
-                    self.db.replace_assignments(platform, items)
-                    return self._record(SyncOutcome(platform, True, f"{label}: {len(items)} assignments synced",
-                                                    count=len(items)))
-                if platform == PLATFORM_IMATH:
-                    result = imath.fetch_all(session, progress)
-                    self.db.replace_assignments(platform, result.assignments)
-                    for aid, problems in result.problems.items():
-                        self.db.replace_problems(aid, problems)
-                    self.db.delete_orphan_problems()
-                    n_prob = sum(len(v) for v in result.problems.values())
-                    msg = f"{label}: {len(result.assignments)} assignments, {n_prob} problems synced"
-                    return self._record(SyncOutcome(platform, True, msg, count=len(result.assignments),
-                                                    warnings=result.warnings))
-                raise NotConfigured(platform, "unknown platform")
+                items = homework.fetch_assignments(session, progress)
+                self.db.replace_assignments(platform, items)
+                word = "assignment" if len(items) == 1 else "assignments"
+                return self._record(SyncOutcome(platform, True, f"{label}: {len(items)} {word} found",
+                                                count=len(items)))
         except ChallengeRequired as exc:
             return self._record(SyncOutcome(platform, False, exc.user_message, needs_manual_login=True))
         except LoginFailed as exc:

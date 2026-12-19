@@ -11,7 +11,7 @@ from app.constants import (
     PLATFORM_IMATH, PLATFORM_MANAGEBAC, STATUS_DONE, STATUS_IN_PROGRESS, STATUS_NOT_STARTED, STATUS_UNKNOWN,
 )
 from app.credentials import CredentialStore, SiteCredentials
-from app.models import Assignment, ImathProblem, Urgency, urgency
+from app.models import Assignment, Urgency, urgency
 from app.scrapers.parsing import clean, id_from_href, normalize_status, parse_due, stable_id
 from app.services.notifier import due_soon, format_notification
 from app.session_store import SessionStore
@@ -51,6 +51,14 @@ def test_credentials_roundtrip_and_delete(memory_keyring):
     store.delete_all()
     assert store.get(PLATFORM_MANAGEBAC) is None
     store.delete_all()  # deleting what does not exist must not raise
+
+
+def test_student_login_is_stored_and_never_printed(memory_keyring):
+    store = CredentialStore()
+    store.set(PLATFORM_IMATH, SiteCredentials("portal", "portal-pw", "", "kid", "kid-secret"))
+    got = store.get(PLATFORM_IMATH)
+    assert (got.student_username, got.student_password) == ("kid", "kid-secret")
+    assert "kid-secret" not in repr(got) and "portal-pw" not in repr(got)
 
 
 def test_session_key_is_stable(memory_keyring):
@@ -118,22 +126,15 @@ def test_assignments_replace_per_platform_and_keep_notified_marker(db):
     assert db.get_assignment("managebac:1").notified_due is None  # due date moved -> announce again
 
 
-def test_problems_orphans_solutions_sync_state_and_clear(db):
+def test_sync_state_and_clear_cache(db):
     db.replace_assignments(PLATFORM_IMATH, [_a("9", "Quiz", None, platform=PLATFORM_IMATH)])
-    db.replace_problems("imath:9", [ImathProblem("imath:9", 1, "Solve x+1=2", "p1", ["a.png"])])
-    db.replace_problems("imath:gone", [ImathProblem("imath:gone", 1, "old", "p9")])
-    db.delete_orphan_problems()
-    probs = db.list_problems()
-    assert [p.text for p in probs] == ["Solve x+1=2"] and probs[0].images == ["a.png"]
-    db.put_solution("k", '{"a":1}')
-    assert db.get_solution("k") == '{"a":1}'
     db.set_sync_state("imath", True, "ok")
     db.set_sync_state("imath", False, "boom")
     st = db.get_sync_state("imath")
     assert st["ok"] == 0 and st["message"] == "boom" and st["last_success_at"]   # success time is kept
     db.create_profile("sam", "h")
     db.clear_cache()
-    assert db.list_assignments() == [] and db.list_problems() == [] and db.get_solution("k") is None
+    assert db.list_assignments() == [] and db.get_sync_state("imath") is None
     assert db.has_profile()
 
 

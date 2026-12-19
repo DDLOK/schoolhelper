@@ -1,7 +1,6 @@
 """SQLite cache. One short-lived connection per call, so any thread may use it safely.
 
-Holds: the local profile (argon2 hash only), app settings, cached assignments and iMath
-problems, solved-problem cache and per-platform sync state. No site passwords live here;
+Holds: the local profile (argon2 hash only), app settings, cached assignments and per-platform sync state. No site passwords live here;
 those are in Windows Credential Manager (see credentials.py).
 """
 
@@ -15,7 +14,7 @@ from pathlib import Path
 from typing import Iterator, Optional
 
 from app import paths
-from app.models import Assignment, ImathProblem, from_iso, to_iso, utcnow
+from app.models import Assignment, from_iso, to_iso, utcnow
 
 SCHEMA_VERSION = 1
 
@@ -46,20 +45,6 @@ CREATE TABLE IF NOT EXISTS assignments (
     seen_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_assignments_platform ON assignments(platform);
-CREATE TABLE IF NOT EXISTS imath_problems (
-    id TEXT PRIMARY KEY,
-    assignment_id TEXT NOT NULL,
-    position INTEGER NOT NULL,
-    ext_id TEXT NOT NULL DEFAULT '',
-    text TEXT NOT NULL,
-    images TEXT NOT NULL DEFAULT '[]'
-);
-CREATE INDEX IF NOT EXISTS idx_problems_assignment ON imath_problems(assignment_id);
-CREATE TABLE IF NOT EXISTS solved (
-    problem_key TEXT PRIMARY KEY,
-    solution_json TEXT NOT NULL,
-    created_at TEXT NOT NULL
-);
 CREATE TABLE IF NOT EXISTS sync_state (
     platform TEXT PRIMARY KEY,
     last_attempt_at TEXT,
@@ -203,57 +188,6 @@ class Database:
             c.execute("UPDATE assignments SET notified_due = ? WHERE id = ?",
                       (to_iso(due_at), assignment_id))
 
-    # ----------------------------------------------------------- iMath problems
-    def replace_problems(self, assignment_id: str, problems: list[ImathProblem]) -> None:
-        with self.connect() as c:
-            c.execute("DELETE FROM imath_problems WHERE assignment_id = ?", (assignment_id,))
-            for p in problems:
-                c.execute(
-                    "INSERT OR REPLACE INTO imath_problems (id, assignment_id, position, ext_id, text, images) "
-                    "VALUES (?, ?, ?, ?, ?, ?)",
-                    (p.id, p.assignment_id, p.position, p.ext_id, p.text,
-                     json.dumps(p.images, ensure_ascii=False)),
-                )
-
-    def delete_orphan_problems(self) -> None:
-        with self.connect() as c:
-            c.execute("DELETE FROM imath_problems WHERE assignment_id NOT IN (SELECT id FROM assignments)")
-
-    def list_problems(self, assignment_id: Optional[str] = None) -> list[ImathProblem]:
-        sql = "SELECT * FROM imath_problems"
-        args: tuple = ()
-        if assignment_id:
-            sql += " WHERE assignment_id = ?"
-            args = (assignment_id,)
-        sql += " ORDER BY assignment_id, position"
-        out: list[ImathProblem] = []
-        with self.connect() as c:
-            for r in c.execute(sql, args):
-                try:
-                    images = json.loads(r["images"] or "[]")
-                except ValueError:
-                    images = []
-                out.append(ImathProblem(assignment_id=r["assignment_id"], position=r["position"],
-                                        text=r["text"], ext_id=r["ext_id"],
-                                        images=images if isinstance(images, list) else []))
-        return out
-
-    # ------------------------------------------------------------ solved cache
-    def get_solution(self, problem_key: str) -> Optional[str]:
-        with self.connect() as c:
-            row = c.execute("SELECT solution_json FROM solved WHERE problem_key = ?",
-                            (problem_key,)).fetchone()
-            return row["solution_json"] if row else None
-
-    def put_solution(self, problem_key: str, solution_json: str) -> None:
-        with self.connect() as c:
-            c.execute(
-                "INSERT INTO solved (problem_key, solution_json, created_at) VALUES (?, ?, ?) "
-                "ON CONFLICT(problem_key) DO UPDATE SET solution_json = excluded.solution_json, "
-                "created_at = excluded.created_at",
-                (problem_key, solution_json, to_iso(utcnow())),
-            )
-
     # --------------------------------------------------------------- sync state
     def set_sync_state(self, platform: str, ok: bool, message: str) -> None:
         now = to_iso(utcnow())
@@ -274,7 +208,7 @@ class Database:
 
     # ------------------------------------------------------------------- wipes
     def clear_cache(self) -> None:
-        """Remove cached site data (assignments, problems, solutions, sync state). Keeps profile + settings."""
+        """Remove cached site data (assignments and sync state). Keeps profile + settings."""
         with self.connect() as c:
-            for table in ("assignments", "imath_problems", "solved", "sync_state"):
+            for table in ("assignments", "sync_state"):
                 c.execute(f"DELETE FROM {table}")

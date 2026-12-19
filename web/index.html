@@ -3,97 +3,55 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>UNBEATABLE — maths helper and assignment dashboard</title>
-  <meta name="description" content="Open-source maths helper: step-by-step solutions, answer checking and practice that run entirely in your browser, plus a private assignment dashboard.">
+  <title>UNBEATABLE — your homework, in one place</title>
+  <meta name="description" content="A private homework dashboard for ManageBac and iMath. Your list stays in your browser.">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <header class="top">
     <div class="brand"><span class="logo" aria-hidden="true">U</span><span id="brand-name">UNBEATABLE</span></div>
-    <nav aria-label="Sections">
-      <button class="tab" data-tab="solve" aria-selected="true">Solve</button>
-      <button class="tab" data-tab="check" aria-selected="false">Check answer</button>
-      <button class="tab" data-tab="practice" aria-selected="false">Practice</button>
-      <button class="tab" data-tab="dashboard" aria-selected="false">Dashboard</button>
-    </nav>
-    <button id="theme-toggle" class="ghost" type="button" aria-label="Toggle light/dark theme">Theme</button>
+    <div class="top-actions">
+      <a id="src-link" class="quiet" href="#" rel="noopener noreferrer" target="_blank">Source code</a>
+      <button id="theme-toggle" class="quiet" type="button" aria-label="Switch between light and dark theme">Theme</button>
+    </div>
   </header>
 
   <main>
-    <p id="engine-status" class="muted" role="status">Starting the maths engine…</p>
-
-    <section id="tab-solve" class="panel">
-      <h1>Solve a problem</h1>
-      <p class="muted">Type or paste a problem, e.g. <code>Solve x^2 - 5x + 6 = 0</code>, <code>Differentiate x^3 sin x</code>,
-        <code>Integrate 2x cos(x^2) dx</code>. If I can't understand it I'll say so instead of guessing.</p>
-      <textarea id="solve-input" rows="3" spellcheck="false" placeholder="Solve 2x^2 - 8 = 0"></textarea>
-      <div class="row"><button id="solve-btn" class="primary" type="button">Solve</button></div>
-      <div id="solve-out" class="out" aria-live="polite"></div>
+    <section class="hero" aria-labelledby="headline">
+      <h1 id="headline">No homework yet</h1>
+      <p id="sub" class="muted"></p>
     </section>
 
-    <section id="tab-check" class="panel" hidden>
-      <h1>Check my answer</h1>
-      <p class="muted">Equivalent forms count as correct, decimals are checked against the rounding you typed, and I can
-        check your working line by line.</p>
-      <label for="check-problem">Problem</label>
-      <textarea id="check-problem" rows="2" spellcheck="false" placeholder="Solve x^2 - 5x + 6 = 0"></textarea>
-      <label for="check-answer">Your final answer</label>
-      <input id="check-answer" type="text" spellcheck="false" placeholder="x = 2 or x = 3" autocomplete="off">
-      <label for="check-working">Your working (optional, one step per line)</label>
-      <textarea id="check-working" rows="4" spellcheck="false" placeholder="x^2 - 5x + 6 = 0&#10;(x-2)(x-3) = 0&#10;x = 2 or x = 3"></textarea>
-      <div class="row"><button id="check-btn" class="primary" type="button">Check</button></div>
-      <div id="check-out" class="out" aria-live="polite"></div>
+    <section class="bar" aria-label="Filters">
+      <div class="seg" role="group" aria-label="Platform" id="seg"></div>
+      <select id="f-subject" aria-label="Subject"><option value="">All subjects</option></select>
+      <input id="f-search" type="search" placeholder="Search" aria-label="Search homework" autocomplete="off">
+      <label class="check"><input id="f-done" type="checkbox"> Show done</label>
     </section>
 
-    <section id="tab-practice" class="panel" hidden>
-      <h1>Practice similar problems</h1>
-      <p class="muted">Paste a problem and get new ones of the same type with different numbers.</p>
-      <textarea id="practice-input" rows="2" spellcheck="false" placeholder="Solve 2x + 3 = 7"></textarea>
-      <div class="row"><button id="practice-btn" class="primary" type="button">Make practice problems</button></div>
-      <div id="practice-out" class="out" aria-live="polite"></div>
-    </section>
+    <p id="dash-msg" class="muted" role="status"></p>
+    <div id="agenda" class="agenda"></div>
 
-    <section id="tab-dashboard" class="panel" hidden>
-      <h1>Assignment dashboard</h1>
-      <p class="muted">This website never logs in to ManageBac or iMath and never sees your passwords. To get your real
-        assignments here, sync them in the UNBEATABLE desktop app, use <b>Export for web</b> there, then <b>Import</b>
-        the file below. Everything is stored only in this browser (localStorage).</p>
-      <div class="toolbar">
-        <select id="f-platform" aria-label="Platform"><option value="">All platforms</option></select>
-        <select id="f-subject" aria-label="Subject"><option value="">All subjects</option></select>
-        <input id="f-search" type="search" placeholder="Search…" aria-label="Search assignments">
-        <label class="file-btn ghost">Import JSON<input id="import-file" type="file" accept="application/json,.json" hidden></label>
-        <button id="export-btn" class="ghost" type="button">Export</button>
-        <button id="clear-btn" class="ghost danger" type="button">Clear all</button>
-      </div>
-      <p id="dash-msg" class="muted" role="status"></p>
-      <div class="table-wrap">
-        <table id="dash-table">
-          <thead><tr><th>Platform</th><th>Title</th><th>Subject</th><th>Due</th><th>Status</th><th>Urgency</th><th></th></tr></thead>
-          <tbody></tbody>
-        </table>
-      </div>
-      <details class="add">
-        <summary>Add an assignment by hand</summary>
-        <form id="add-form" class="grid">
-          <input name="title" required maxlength="200" placeholder="Title">
-          <input name="subject" maxlength="100" placeholder="Subject">
-          <input name="due" type="datetime-local" aria-label="Due date">
-          <select name="status" aria-label="Status">
-            <option value="not_started">Not started</option>
-            <option value="in_progress">In progress</option>
-            <option value="done">Done</option>
-          </select>
-          <button class="primary" type="submit">Add</button>
+    <details class="manage" id="manage">
+      <summary>Add homework or move your list</summary>
+      <div class="manage-body">
+        <p class="muted">This website never logs in to ManageBac or iMath and never sees a password. To get your real
+          homework here, sync in the UNBEATABLE desktop app, press <b>Export for web</b>, then import the file below.
+          Everything is stored only in this browser.</p>
+        <div class="actions">
+          <label class="btn">Import a file<input id="import-file" type="file" accept="application/json,.json" hidden></label>
+          <button id="export-btn" class="btn" type="button">Export</button>
+          <button id="clear-btn" class="btn danger" type="button">Delete everything here</button>
+        </div>
+        <form id="add-form" class="add">
+          <input name="title" required maxlength="200" placeholder="What is it?" aria-label="Title">
+          <input name="subject" maxlength="100" placeholder="Subject" aria-label="Subject">
+          <input name="due" type="datetime-local" aria-label="Due date and time">
+          <button class="btn primary" type="submit">Add homework</button>
         </form>
-      </details>
-    </section>
+      </div>
+    </details>
   </main>
-
-  <footer>
-    <p>Open source · runs entirely in your browser (Python + SymPy via WebAssembly) · nothing you type is sent to any server.
-      <a id="src-link" href="https://github.com/" rel="noopener noreferrer">Source code</a></p>
-  </footer>
   <script type="module" src="app.js"></script>
 </body>
 </html>

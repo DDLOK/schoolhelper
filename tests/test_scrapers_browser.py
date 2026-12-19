@@ -6,9 +6,9 @@ Skipped automatically when Chromium is not installed. No internet is used.
 
 from __future__ import annotations
 
-import base64
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import parse_qs
 
 import pytest
 
@@ -17,17 +17,20 @@ from app.credentials import CredentialStore, SiteCredentials
 from app.db import Database
 from app.services.sync import SyncService
 from app.session_store import SessionStore
-from app.site_config import DetailConfig, ListConfig, LoginConfig, ProblemConfig, SiteConfig
+from app.site_config import DetailConfig, ListConfig, LoginConfig, SiteConfig, StudentStepConfig
 
 pytestmark = pytest.mark.browser
-
-PNG = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")
 
 LOGIN = """<html><body><input id=u><input id=p type=password><button id=go onclick="go()">Sign in</button>
 <div id=err style="display:none">Wrong password</div>
 <script>function go(){ if(u.value=='stu' && p.value=='secret'){document.cookie='sid=ok; path=/'; location='/home';}
 else {document.getElementById('err').style.display='block';} }</script></body></html>"""
 LOGIN_2FA = "<html><body><input id=u><input id=p type=password><button id=go>Sign in</button><div id=otp>Enter code</div></body></html>"
+PORTAL = """<html><body><input id=pu><input id=pp type=password><button id=pgo onclick="go()">Portal login</button>
+<script>function go(){ if(pu.value=='portal' && pp.value=='portalpw'){document.cookie='portal=ok; path=/'; location='/student';}
+else {location='/portal?bad=1';} }</script></body></html>"""
+STUDENT = """<html><body><form method=post action=/student/login><input id=su name=su><input id=sp name=sp type=password>
+<button id=sgo type=submit>Student login</button></form>%s</body></html>"""
 HOME = """<html><body><a id=logout>Log out</a>
 <script>fetch('/danger',{method:'POST',body:'x'}).catch(()=>{});</script></body></html>"""
 
@@ -41,8 +44,6 @@ TASKS_1 = ("<html><body><a id=logout>Out</a>" + _task(1, "Essay", "English", "05
            + _task(2, "Lab", "Physics", "06 May 2030, 09:00", "Submitted") + "<a class=next href='/tasks?page=2'>next</a></body></html>")
 TASKS_2 = "<html><body><a id=logout>Out</a>" + _task(3, "Quiz", "Math", "not a date", "Working") + "</body></html>"
 DETAIL = "<html><body><a id=logout>Out</a><div class=desc>Write 500 words.</div><a class=att href='/files/a.pdf'>brief.pdf</a></body></html>"
-PROBS = ("<html><body><a id=logout>Out</a><div class=prob><div class=txt>Solve x^2 - 5x + 6 = 0</div>"
-         "<img src='/img/a.png'></div><div class=prob><div class=txt>Differentiate x^3</div></div></body></html>")
 EMPTY = "<html><body><a id=logout>Out</a><div class=none>Nothing here</div></body></html>"
 
 
@@ -62,6 +63,12 @@ class _Handler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def do_POST(self):
+        if self.path == "/student/login":                      # the one legitimate form POST: the login form itself
+            n = int(self.headers.get("Content-Length") or 0)
+            form = parse_qs(self.rfile.read(n).decode())
+            if form.get("su") == ["stu2"] and form.get("sp") == ["pw2"] and "portal=ok" in (self.headers.get("Cookie") or ""):
+                return self._send("", code=302, headers={"Location": "/home", "Set-Cookie": "sid=ok; Path=/"})
+            return self._send(STUDENT % "<div id=err>Wrong student login</div>")
         type(self).posts.append(self.path)
         self._send("no", code=403)
 
@@ -74,12 +81,14 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(LOGIN)
         if path == "/login2":
             return self._send(LOGIN_2FA)
-        if path == "/img/a.png":
-            return self._send(PNG, "image/png")
+        if path == "/portal":
+            return self._send("", code=302, headers={"Location": "/home"}) if authed else self._send(PORTAL)
+        if path == "/student":
+            return self._send(STUDENT % "")
         if not authed:
             return self._send("", code=302, headers={"Location": "/login"})
         pages = {"/home": HOME, "/tasks": TASKS_2 if "page=2" in self.path else TASKS_1, "/empty": EMPTY,
-                 "/task/1": DETAIL, "/task/2": DETAIL, "/task/3": DETAIL, "/probs": PROBS}
+                 "/task/1": DETAIL, "/task/2": DETAIL, "/task/3": DETAIL}
         if path in pages:
             return self._send(pages[path])
         self._send("missing", code=404)
@@ -119,16 +128,15 @@ def _cfg(platform, base, **kw) -> SiteConfig:
         date_formats=("%d %b %Y, %H:%M",), timezone="UTC",
         status_map={"Open": "not_started", "Submitted": "done", "Working": "in_progress"})
     return SiteConfig(platform=platform, base_url=base, login=_login(), assignments=kw.get("assignments", lst),
-                      detail=DetailConfig(description_selector=".desc", attachment_selector="a.att"),
-                      problems=ProblemConfig(problem_row_selector=".prob", text_selector=".txt", image_selector="img"))
+                      detail=DetailConfig(description_selector=".desc", attachment_selector="a.att"))
 
 
 @pytest.fixture()
 def svc_factory(memory_keyring, data_home):
-    def make(cfg, password="secret"):
+    def make(cfg, password="secret", student=("", "")):
         db = Database()
         creds = CredentialStore()
-        creds.set(cfg.platform, SiteCredentials("stu", password, ""))
+        creds.set(cfg.platform, SiteCredentials("stu", password, "", *student))
         sessions = SessionStore(creds)
         return SyncService(db, creds, sessions, {cfg.platform: cfg}), db, sessions
     return make
@@ -194,31 +202,39 @@ def test_empty_list_needs_empty_state_selector(server, svc_factory):
     assert out.ok and out.count == 0
 
 
-def test_imath_problems_and_images(server, svc_factory, data_home):
-    lst = ListConfig(urls=("/tasks",), row_selector=".task", title_selector=".t", due_selector=".d",
-                     link_selector="a", id_from_href_regex=r"/task/(\d+)", date_formats=("%d %b %Y, %H:%M",),
-                     timezone="UTC")
-    cfg = _cfg(PLATFORM_IMATH, server, assignments=lst)
-    # point every assignment's link at the problem page by serving it under /task/N as well
-    _Handler_pages = _Handler
-    svc, db, _ = svc_factory(cfg)
-    import app.scrapers.imath as imath_mod
-    original = imath_mod._read_problems
+def _imath_cfg(server) -> SiteConfig:
+    """iMath: a portal login first, then a student login on the next page."""
+    cfg = _cfg(PLATFORM_IMATH, server)
+    login = LoginConfig(
+        login_url="/portal", username_selector="#pu", password_selector="#pp", submit_selector="#pgo",
+        logged_in_selector="#logout", login_error_selector="#err",
+        student=StudentStepConfig(username_selector="#su", password_selector="#sp", submit_selector="#sgo"))
+    return SiteConfig(**{**cfg.__dict__, "login": login})
 
-    def read_from_probs(session, a, images_dir):
-        a = type(a)(**{**a.__dict__, "url": server + "/probs"})
-        return original(session, a, images_dir)
 
-    imath_mod._read_problems = read_from_probs
-    try:
-        out = svc.sync_platform(PLATFORM_IMATH)
-    finally:
-        imath_mod._read_problems = original
+def test_imath_portal_then_student_login_reads_homework_and_stays_read_only(server, svc_factory):
+    _Handler.posts.clear()
+    cfg = _imath_cfg(server)
+    svc, db, sessions = svc_factory(cfg, student=("stu2", "pw2"))
+    svc.credentials.set(PLATFORM_IMATH, SiteCredentials("portal", "portalpw", "", "stu2", "pw2"))
+    out = svc.sync_platform(PLATFORM_IMATH)
     assert out.ok, out.message
-    problems = db.list_problems()
-    assert any(p.text == "Solve x^2 - 5x + 6 = 0" and len(p.images) == 1 for p in problems)
-    import os
-    assert all(os.path.exists(i) for p in problems for i in p.images)
+    assert {a.external_id for a in db.list_assignments()} == {"1", "2", "3"}
+    assert _Handler.posts == [], "after the student login the home page tried to POST; the guard must block it"
+
+
+def test_imath_without_saved_student_login_says_so(server, svc_factory):
+    svc, db, _ = svc_factory(_imath_cfg(server))
+    svc.credentials.set(PLATFORM_IMATH, SiteCredentials("portal", "portalpw", ""))
+    out = svc.sync_platform(PLATFORM_IMATH)
+    assert not out.ok and "student" in out.message.lower() and "Settings" in out.message
+
+
+def test_imath_wrong_student_password_is_a_clear_login_failure(server, svc_factory):
+    svc, db, _ = svc_factory(_imath_cfg(server))
+    svc.credentials.set(PLATFORM_IMATH, SiteCredentials("portal", "portalpw", "", "stu2", "wrong"))
+    out = svc.sync_platform(PLATFORM_IMATH)
+    assert not out.ok and "login failed" in out.message and not out.needs_manual_login
 
 
 def test_unconfigured_site_never_opens_a_browser(svc_factory, server):

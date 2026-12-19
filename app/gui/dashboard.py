@@ -1,133 +1,111 @@
-"""Dashboard: combined assignments from both platforms, filters, search, Sync now."""
+"""Homework dashboard: a headline that says what needs attention, then the work grouped by day.
+
+Each row has a coloured bar (urgency), the due time as the big numeral, the title and where it comes from. Click a row
+to see its details. Everything here is read-only: the app never changes anything on ManageBac or iMath.
+"""
 
 from __future__ import annotations
 
-import html
 from datetime import datetime
 from typing import Optional
 
-from PySide6.QtCore import QAbstractTableModel, QModelIndex, QSortFilterProxyModel, Qt, QUrl, Signal
+from PySide6.QtCore import Qt, QUrl, Signal
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
-    QFileDialog, QAbstractItemView, QComboBox, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QProgressBar,
-    QPushButton, QSplitter, QTableView, QTextBrowser, QVBoxLayout, QWidget,
+    QButtonGroup, QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QLineEdit, QProgressBar, QPushButton,
+    QScrollArea, QVBoxLayout, QWidget,
 )
 
 from app.constants import ALL_PLATFORMS, PLATFORM_LABELS, STATUS_LABELS
 from app.context import AppContext
-from app.gui.theme import urgency_colors
 from app.gui.workers import Worker, WorkerPool
+from app.models import Assignment, urgency
 from app.services.export import assignments_to_web_json
-from app.models import URGENCY_LABELS, Assignment, Urgency, urgency
+from app.services.agenda import due_clock, group_assignments, relative_due, summary_text
 from app.services.sync import SyncOutcome
 
-COLUMNS = ("Platform", "Title", "Subject", "Due", "Status", "Urgency")
-SORT_ROLE = Qt.ItemDataRole.UserRole + 1
-ITEM_ROLE = Qt.ItemDataRole.UserRole
-_URGENCY_ORDER = {Urgency.OVERDUE: 0, Urgency.DUE_24H: 1, Urgency.DUE_WEEK: 2, Urgency.LATER: 3,
-                  Urgency.NO_DATE: 4, Urgency.DONE: 5}
+
+def _open_http(url: str) -> None:
+    if url.lower().startswith(("http://", "https://")):
+        QDesktopServices.openUrl(QUrl(url))
 
 
-def format_due(dt: Optional[datetime]) -> str:
-    return "—" if dt is None else dt.astimezone().strftime("%a %d %b %Y, %H:%M")
+class HomeworkRow(QFrame):
+    """One assignment. Clicking anywhere on it expands or collapses its details."""
 
-
-class AssignmentModel(QAbstractTableModel):
-    def __init__(self) -> None:
+    def __init__(self, a: Assignment, now: Optional[datetime] = None) -> None:
         super().__init__()
-        self._items: list[Assignment] = []
-        self._theme = "dark"
+        self.assignment = a
+        urg = urgency(a.due_at, a.status, now)
+        self.setObjectName("row")
+        self.setProperty("urgency", urg.value)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
 
-    def set_items(self, items: list[Assignment]) -> None:
-        self.beginResetModel()
-        self._items = list(items)
-        self.endResetModel()
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(12, 10, 14, 10)
+        outer.setSpacing(0)
+        top = QHBoxLayout()
+        top.setSpacing(14)
 
-    def set_theme(self, theme: str) -> None:
-        self._theme = theme
-        if self._items:
-            self.dataChanged.emit(self.index(0, 0), self.index(len(self._items) - 1, len(COLUMNS) - 1))
+        clock = QLabel(due_clock(a))
+        clock.setObjectName("rowTime")
+        clock.setFixedWidth(64)
+        clock.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft)
 
-    def item(self, row: int) -> Assignment:
-        return self._items[row]
+        middle = QVBoxLayout()
+        middle.setSpacing(1)
+        title = QLabel(a.title)
+        title.setObjectName("rowTitle")
+        title.setWordWrap(True)
+        bits = [a.subject, PLATFORM_LABELS.get(a.platform, a.platform), STATUS_LABELS.get(a.status, a.status)]
+        meta = QLabel("   ".join(b for b in bits if b))
+        meta.setObjectName("muted")
+        middle.addWidget(title)
+        middle.addWidget(meta)
 
-    def rowCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(self._items)
+        rel = QLabel(relative_due(a, now))
+        rel.setObjectName("rowRel")
+        rel.setProperty("urgency", urg.value)
+        rel.setAlignment(Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignRight)
 
-    def columnCount(self, parent=QModelIndex()) -> int:
-        return 0 if parent.isValid() else len(COLUMNS)
+        top.addWidget(clock)
+        top.addLayout(middle, 1)
+        top.addWidget(rel)
+        outer.addLayout(top)
 
-    def headerData(self, section, orientation, role=Qt.ItemDataRole.DisplayRole):
-        if orientation == Qt.Orientation.Horizontal and role == Qt.ItemDataRole.DisplayRole:
-            return COLUMNS[section]
-        return None
-
-    def data(self, index: QModelIndex, role=Qt.ItemDataRole.DisplayRole):
-        if not index.isValid():
-            return None
-        a = self._items[index.row()]
-        urg = urgency(a.due_at, a.status)
-        col = index.column()
-        if role == Qt.ItemDataRole.DisplayRole:
-            return (PLATFORM_LABELS.get(a.platform, a.platform), a.title, a.subject or "—", format_due(a.due_at),
-                    STATUS_LABELS.get(a.status, a.status), URGENCY_LABELS[urg])[col]
-        if role == Qt.ItemDataRole.BackgroundRole:
-            return urgency_colors(self._theme, urg)[0]
-        if role == Qt.ItemDataRole.ForegroundRole:
-            return urgency_colors(self._theme, urg)[1]
-        if role == ITEM_ROLE:
-            return a
-        if role == SORT_ROLE:
-            if col == 3:
-                return a.due_at.timestamp() if a.due_at else float("inf")
-            if col == 5:
-                return _URGENCY_ORDER[urg]
-            return str(self.data(index, Qt.ItemDataRole.DisplayRole)).lower()
-        return None
-
-
-class AssignmentFilter(QSortFilterProxyModel):
-    def __init__(self) -> None:
-        super().__init__()
-        self.platform = ""
-        self.subject = ""
-        self.text = ""
-        self.setSortRole(SORT_ROLE)
-
-    def set_filters(self, platform: str, subject: str, text: str) -> None:
-        self.platform, self.subject, self.text = platform, subject, text.strip().lower()
-        self.invalidateFilter()
-
-    def filterAcceptsRow(self, row: int, parent: QModelIndex) -> bool:
-        a: Assignment = self.sourceModel().item(row)
-        if self.platform and a.platform != self.platform:
-            return False
-        if self.subject and a.subject != self.subject:
-            return False
-        if self.text and self.text not in f"{a.title} {a.subject} {a.description}".lower():
-            return False
-        return True
-
-
-def detail_html(a: Assignment) -> str:
-    esc = html.escape
-    parts = [f"<h3>{esc(a.title)}</h3>",
-             f"<p>{esc(PLATFORM_LABELS.get(a.platform, a.platform))} · {esc(a.subject or 'no subject')}<br>"
-             f"Due: {esc(format_due(a.due_at))} · Status: {esc(STATUS_LABELS.get(a.status, a.status))}</p>"]
-    if a.description:
-        parts.append("<p>" + esc(a.description).replace("\n", "<br>") + "</p>")
-    if a.attachments:
-        parts.append("<p><b>Attachments</b></p><ul>")
+        self.body = QWidget()
+        bl = QVBoxLayout(self.body)
+        bl.setContentsMargins(78, 6, 0, 0)
+        bl.setSpacing(4)
+        if a.description:
+            text = QLabel(a.description)
+            text.setObjectName("rowBody")
+            text.setWordWrap(True)
+            text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            bl.addWidget(text)
         for f in a.attachments:
             url = str(f.get("url", ""))
             if url.lower().startswith(("http://", "https://")):
-                parts.append(f'<li><a href="{esc(url, quote=True)}">{esc(str(f.get("name", url)))}</a></li>')
-            else:
-                parts.append(f"<li>{esc(str(f.get('name', '')))}</li>")
-        parts.append("</ul>")
-    if a.url.lower().startswith(("http://", "https://")):
-        parts.append(f'<p><a href="{esc(a.url, quote=True)}">Open on the website</a></p>')
-    return "".join(parts)
+                btn = QPushButton(f"Attachment: {f.get('name') or url}")
+                btn.setObjectName("link")
+                btn.clicked.connect(lambda _=False, u=url: _open_http(u))
+                bl.addWidget(btn)
+        if a.url.lower().startswith(("http://", "https://")):
+            btn = QPushButton(f"Open on {PLATFORM_LABELS.get(a.platform, 'the website')}")
+            btn.setObjectName("link")
+            btn.clicked.connect(lambda _=False, u=a.url: _open_http(u))
+            bl.addWidget(btn)
+        if not a.description and not a.attachments and not a.url:
+            none = QLabel("No more details were found for this one.")
+            none.setObjectName("muted")
+            bl.addWidget(none)
+        self.body.hide()
+        outer.addWidget(self.body)
+
+    def mousePressEvent(self, event) -> None:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self.body.setVisible(not self.body.isVisible())
+        super().mousePressEvent(event)
 
 
 class DashboardPage(QWidget):
@@ -140,34 +118,54 @@ class DashboardPage(QWidget):
         self.pool = pool
         self._sync_worker: Optional[Worker] = None
         self._manual_buttons: dict[str, QPushButton] = {}
+        self._items: list[Assignment] = []
+        self._platform = ""
 
         root = QVBoxLayout(self)
-        root.setContentsMargins(24, 20, 24, 20)
+        root.setContentsMargins(32, 26, 32, 18)
         root.setSpacing(12)
 
-        title = QLabel("Dashboard")
-        title.setObjectName("title")
-        root.addWidget(title)
-
-        bar = QHBoxLayout()
-        self.platform_box = QComboBox()
-        self.platform_box.addItem("All platforms", "")
-        for p in ALL_PLATFORMS:
-            self.platform_box.addItem(PLATFORM_LABELS[p], p)
-        self.subject_box = QComboBox()
-        self.subject_box.setMinimumWidth(160)
-        self.search = QLineEdit()
-        self.search.setPlaceholderText("Search title, subject, description…")
-        self.search.setClearButtonEnabled(True)
-        self.export_btn = QPushButton("Export for web")
-        self.export_btn.setToolTip("Save your assignments as a file you can import on the UNBEATABLE website")
+        head = QHBoxLayout()
+        self.headline = QLabel("")
+        self.headline.setObjectName("headline")
+        self.headline.setWordWrap(True)
         self.sync_btn = QPushButton("Sync now")
         self.sync_btn.setObjectName("primary")
-        for w in (self.platform_box, self.subject_box):
-            bar.addWidget(w)
+        self.export_btn = QPushButton("Export for web")
+        self.export_btn.setToolTip("Save your homework list as a file you can import on the website. No passwords included.")
+        head.addWidget(self.headline, 1)
+        head.addWidget(self.export_btn, 0, Qt.AlignmentFlag.AlignTop)
+        head.addWidget(self.sync_btn, 0, Qt.AlignmentFlag.AlignTop)
+        root.addLayout(head)
+
+        bar = QHBoxLayout()
+        bar.setSpacing(10)
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.platform_group = QButtonGroup(self)
+        self.platform_group.setExclusive(True)
+        self.platform_buttons: dict[str, QPushButton] = {}
+        options = [("All", "")] + [(PLATFORM_LABELS[p], p) for p in ALL_PLATFORMS]
+        for i, (label, value) in enumerate(options):
+            b = QPushButton(label)
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            b.setChecked(i == 0)
+            b.setProperty("pos", "first" if i == 0 else "last" if i == len(options) - 1 else "mid")
+            b.setProperty("value", value)
+            self.platform_group.addButton(b)
+            self.platform_buttons[value] = b
+            seg.addWidget(b)
+        self.subject_box = QComboBox()
+        self.subject_box.setMinimumWidth(150)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search")
+        self.search.setClearButtonEnabled(True)
+        self.show_done = QCheckBox("Show done")
+        bar.addLayout(seg)
+        bar.addWidget(self.subject_box)
         bar.addWidget(self.search, 1)
-        bar.addWidget(self.export_btn)
-        bar.addWidget(self.sync_btn)
+        bar.addWidget(self.show_done)
         root.addLayout(bar)
 
         self.progress = QProgressBar()
@@ -186,105 +184,102 @@ class DashboardPage(QWidget):
         self.manual_row.setContentsMargins(0, 0, 0, 0)
         root.addLayout(self.manual_row)
 
-        self.model = AssignmentModel()
-        self.proxy = AssignmentFilter()
-        self.proxy.setSourceModel(self.model)
-        self.table = QTableView()
-        self.table.setModel(self.proxy)
-        self.table.setSortingEnabled(True)
-        self.table.sortByColumn(3, Qt.SortOrder.AscendingOrder)
-        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
-        self.table.verticalHeader().hide()
-        self.table.setShowGrid(False)
-        self.table.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.table.setTextElideMode(Qt.TextElideMode.ElideRight)
-        hh = self.table.horizontalHeader()
-        hh.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.Stretch)
-        hh.setStretchLastSection(False)
-
-        self.empty = QLabel("")
-        self.empty.setObjectName("muted")
-        self.empty.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.empty.setWordWrap(True)
-
-        self.detail = QTextBrowser()
-        self.detail.setOpenLinks(False)
-        self.detail.anchorClicked.connect(self._open_link)
-        self.detail.setPlaceholderText("Select an assignment to see its details.")
-
-        split = QSplitter(Qt.Orientation.Horizontal)
-        left = QWidget()
-        lv = QVBoxLayout(left)
-        lv.setContentsMargins(0, 0, 0, 0)
-        lv.addWidget(self.table, 1)
-        lv.addWidget(self.empty)
-        split.addWidget(left)
-        split.addWidget(self.detail)
-        split.setStretchFactor(0, 3)
-        split.setStretchFactor(1, 1)
-        root.addWidget(split, 1)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.content = QWidget()
+        self.list_layout = QVBoxLayout(self.content)
+        self.list_layout.setContentsMargins(0, 0, 8, 0)
+        self.list_layout.setSpacing(6)
+        self.scroll.setWidget(self.content)
+        root.addWidget(self.scroll, 1)
 
         self.status = QLabel("")
         self.status.setObjectName("muted")
         root.addWidget(self.status)
 
-        self.platform_box.currentIndexChanged.connect(self._filters_changed)
-        self.subject_box.currentIndexChanged.connect(self._filters_changed)
-        self.search.textChanged.connect(self._filters_changed)
+        self.platform_group.buttonClicked.connect(self._filters_changed)
+        self.subject_box.currentIndexChanged.connect(self._rebuild)
+        self.search.textChanged.connect(self._rebuild)
+        self.show_done.toggled.connect(self._rebuild)
         self.sync_btn.clicked.connect(lambda: self.start_sync())
         self.export_btn.clicked.connect(self.export_for_web)
-        self.table.selectionModel().selectionChanged.connect(self._selection_changed)
 
         self.reload()
 
     # ------------------------------------------------------------------- data
     def reload(self) -> None:
-        items = self.ctx.db.list_assignments()
-        self.model.set_items(items)
+        self._items = self.ctx.db.list_assignments()
         current = self.subject_box.currentData() or ""
         self.subject_box.blockSignals(True)
         self.subject_box.clear()
         self.subject_box.addItem("All subjects", "")
-        for s in sorted({a.subject for a in items if a.subject}, key=str.lower):
+        for s in sorted({a.subject for a in self._items if a.subject}, key=str.lower):
             self.subject_box.addItem(s, s)
-        idx = self.subject_box.findData(current)
-        self.subject_box.setCurrentIndex(max(idx, 0))
+        self.subject_box.setCurrentIndex(max(self.subject_box.findData(current), 0))
         self.subject_box.blockSignals(False)
-        self._filters_changed()
+        self.headline.setText(summary_text(self._items))
+        self._rebuild()
         self._update_status()
 
     def set_theme(self, theme: str) -> None:
-        self.model.set_theme(theme)
+        """Colours come from the application style sheet; rebuild so every row is re-polished."""
+        self._rebuild()
 
-    def _filters_changed(self) -> None:
-        self.proxy.set_filters(self.platform_box.currentData() or "", self.subject_box.currentData() or "",
-                               self.search.text())
-        total = self.model.rowCount()
-        shown = self.proxy.rowCount()
-        if total == 0:
-            self.empty.setText("No assignments cached yet.\nAdd your ManageBac / iMath account in Settings, "
-                               "then press “Sync now”.")
-        elif shown == 0:
-            self.empty.setText("Nothing matches the current filters.")
-        else:
-            self.empty.setText("")
-        self.empty.setVisible(bool(self.empty.text()))
+    def _filters_changed(self, button=None) -> None:
+        if button is not None:
+            self._platform = button.property("value") or ""
+        self._rebuild()
 
-    def _selection_changed(self) -> None:
-        rows = self.table.selectionModel().selectedRows()
-        if not rows:
-            self.detail.clear()
-            return
-        a = self.proxy.mapToSource(rows[0]).data(ITEM_ROLE)
-        self.detail.setHtml(detail_html(a))
+    def visible_items(self) -> list[Assignment]:
+        q = self.search.text().strip().lower()
+        subject = self.subject_box.currentData() or ""
+        out = []
+        for a in self._items:
+            if self._platform and a.platform != self._platform:
+                continue
+            if subject and a.subject != subject:
+                continue
+            if q and q not in f"{a.title} {a.subject} {a.description}".lower():
+                continue
+            out.append(a)
+        return out
 
-    @staticmethod
-    def _open_link(url: QUrl) -> None:
-        if url.scheme() in ("http", "https"):
-            QDesktopServices.openUrl(url)
+    def row_count(self) -> int:
+        return sum(1 for i in range(self.list_layout.count())
+                   if isinstance(self.list_layout.itemAt(i).widget(), HomeworkRow))
+
+    def _rebuild(self, *_args) -> None:
+        while self.list_layout.count():
+            item = self.list_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.hide()
+                widget.setParent(None)       # gone from the screen at once, freed on the next event-loop turn
+                widget.deleteLater()
+        visible = self.visible_items()
+        groups = group_assignments(visible, show_done=self.show_done.isChecked())
+        if not groups:
+            if not self._items:
+                text = "Nothing here yet.\nAdd your ManageBac and iMath logins in Settings, then press Sync now."
+            elif not visible:
+                text = "No homework matches these filters."
+            else:
+                text = "All caught up. Nothing left to do."
+            label = QLabel(text)
+            label.setObjectName("empty")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setWordWrap(True)
+            self.list_layout.addSpacing(60)
+            self.list_layout.addWidget(label)
+        for g in groups:
+            title = QLabel(f"{g.title}   {len(g.items)}" if g.key in ("overdue", "later", "none", "done") else g.title)
+            title.setObjectName("groupTitle")
+            title.setProperty("overdue", g.key == "overdue")
+            self.list_layout.addWidget(title)
+            for a in g.items:
+                self.list_layout.addWidget(HomeworkRow(a))
+        self.list_layout.addStretch(1)
 
     def _update_status(self) -> None:
         parts = []
@@ -294,20 +289,20 @@ class DashboardPage(QWidget):
                 continue
             when = st["last_success_at"]
             stamp = datetime.fromisoformat(when).astimezone().strftime("%d %b %H:%M") if when else "never"
-            parts.append(f"{PLATFORM_LABELS[p]}: {'OK' if st['ok'] else 'failed'} (last success {stamp})")
-        self.status.setText(" · ".join(parts) if parts else "Not synced yet. Showing cached data only.")
+            parts.append(f"{PLATFORM_LABELS[p]} {'synced' if st['ok'] else 'failed'}, last success {stamp}")
+        self.status.setText("   ".join(parts) if parts else "Not synced yet. Showing saved data only.")
 
     def export_for_web(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export for the website", "unbeatable-assignments.json",
-                                              "JSON (*.json)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export for web", "unbeatable-homework.json", "JSON (*.json)")
         if not path:
             return
         try:
             with open(path, "w", encoding="utf-8") as fh:
-                fh.write(assignments_to_web_json(self.ctx.db.list_assignments()))
-            self.status.setText(f"Exported to {path}. On the website: Dashboard → Import JSON.")
+                fh.write(assignments_to_web_json(self._items))
         except OSError as exc:
-            self.status.setText(f"Could not write the file: {exc.strerror or exc}")
+            self.status.setText(f"Could not save the file: {exc.strerror or exc}")
+            return
+        self.status.setText(f"Saved {len(self._items)} items to {path}. Import it on the website.")
 
     # ------------------------------------------------------------------- sync
     @property
@@ -317,31 +312,35 @@ class DashboardPage(QWidget):
     def start_sync(self, interactive: bool = True) -> None:
         if self._sync_worker is not None:
             return
-        self.sync_btn.setEnabled(False)
-        self.progress.show()
-        self.banner.hide()
-        self._clear_manual_buttons()
+        self._begin_work()
         sync = self.ctx.sync
 
         def job(progress, cancelled):
             return sync.sync_all(progress=progress, should_cancel=cancelled)
 
         w = Worker(job)
-        w.progress.connect(lambda m: self.status.setText(m))
+        w.progress.connect(self.status.setText)
         w.succeeded.connect(lambda r: self._sync_done(r, interactive))
         w.failed.connect(lambda m: self._sync_done([SyncOutcome("", False, m)], interactive))
         self._sync_worker = self.pool.start(w)
 
+    def _begin_work(self) -> None:
+        self.sync_btn.setEnabled(False)
+        self.sync_btn.setText("Syncing…")
+        self.progress.show()
+        self.banner.hide()
+        self._clear_manual_buttons()
+
     def _sync_done(self, outcomes: list[SyncOutcome], interactive: bool) -> None:
         self._sync_worker = None
         self.sync_btn.setEnabled(True)
+        self.sync_btn.setText("Sync now")
         self.progress.hide()
         self.reload()
         problems = [o for o in outcomes if not o.ok]
-        warnings = [w for o in outcomes for w in o.warnings]
-        lines = [o.message for o in problems] + warnings
+        lines = [o.message for o in problems] + [w for o in outcomes for w in o.warnings]
         if not outcomes and interactive:
-            lines = ["No accounts are set up yet — add ManageBac and/or iMath in Settings."]
+            lines = ["No accounts are set up yet. Add ManageBac and iMath in Settings."]
         if lines:
             self.banner.setText("\n".join(lines))
             self.banner.show()
@@ -366,8 +365,7 @@ class DashboardPage(QWidget):
     def start_manual_login(self, platform: str) -> None:
         if self._sync_worker is not None:
             return
-        self.sync_btn.setEnabled(False)
-        self.progress.show()
+        self._begin_work()
         sync = self.ctx.sync
 
         def job(progress, cancelled):
@@ -377,7 +375,7 @@ class DashboardPage(QWidget):
             return [res]
 
         w = Worker(job)
-        w.progress.connect(lambda m: self.status.setText(m))
+        w.progress.connect(self.status.setText)
         w.succeeded.connect(lambda r: self._sync_done(r, True))
         w.failed.connect(lambda m: self._sync_done([SyncOutcome(platform, False, m)], True))
         self._sync_worker = self.pool.start(w)

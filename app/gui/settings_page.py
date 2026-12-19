@@ -43,16 +43,23 @@ class AccountBox(QGroupBox):
             self.username.setPlaceholderText("e-mail")
             form.addRow("E-mail", self.username)
         else:
-            self.username.setPlaceholderText("iMath login")
-            form.addRow("Username", self.username)
-        form.addRow("Password", self.password)
+            self.username.setPlaceholderText("portal username")
+            form.addRow("Portal username", self.username)
+        form.addRow("Portal password" if platform == PLATFORM_IMATH else "Password", self.password)
+        self.student_user = QLineEdit()
+        self.student_pass = QLineEdit()
+        self.student_pass.setEchoMode(QLineEdit.EchoMode.Password)
+        if platform == PLATFORM_IMATH:
+            self.student_user.setPlaceholderText("student username")
+            form.addRow("Student username", self.student_user)
+            form.addRow("Student password", self.student_pass)
 
         self.message = QLabel("")
         self.message.setWordWrap(True)
         self.save_btn = QPushButton("Save")
         self.save_btn.setObjectName("primary")
         self.remove_btn = QPushButton("Remove")
-        self.browser_btn = QPushButton("Log in in a browser window…")
+        self.browser_btn = QPushButton("Log in in a browser window…")  # MANUAL_LOGIN_PHRASE
         self.browser_btn.setToolTip("For 2-step verification / captcha: finish logging in by hand; the session is "
                                     "then reused (encrypted).")
         row = QHBoxLayout()
@@ -77,15 +84,20 @@ class AccountBox(QGroupBox):
             self._say(str(exc), error=True)
             return
         self.password.clear()
+        self.student_pass.clear()
         if creds:
             self.username.setText(creds.username)
             self.subdomain.setText(creds.subdomain)
+            self.student_user.setText(creds.student_username)
             self.password.setPlaceholderText("saved — leave empty to keep it")
+            self.student_pass.setPlaceholderText("saved — leave empty to keep it" if creds.student_password else "student password")
             self._say("Saved in Windows Credential Manager.")
         else:
             self.username.clear()
             self.subdomain.clear()
+            self.student_user.clear()
             self.password.setPlaceholderText("password")
+            self.student_pass.setPlaceholderText("student password")
             self._say("Not set up.")
 
     def _say(self, text: str, error: bool = False) -> None:
@@ -108,14 +120,19 @@ class AccountBox(QGroupBox):
             pw = self.password.text() or (existing.password if existing else "")
             if not pw:
                 return self._say("Please enter the password.", error=True)
-            self.ctx.credentials.set(self.platform, SiteCredentials(user, pw, sub))
+            s_user = self.student_user.text().strip() if self.platform == PLATFORM_IMATH else ""
+            same_student = existing is not None and existing.student_username == s_user
+            s_pass = (self.student_pass.text() or (existing.student_password if same_student else "")) if s_user else ""
+            if self.platform == PLATFORM_IMATH and s_user and not s_pass:
+                return self._say("Please enter the student password too, or clear the student username.", error=True)
+            self.ctx.credentials.set(self.platform, SiteCredentials(user, pw, sub, s_user, s_pass))
             # A different account must not reuse the previous account's cookies.
-            if existing is None or existing.username != user or existing.subdomain != sub:
+            if (existing is None or existing.username != user or existing.subdomain != sub
+                    or existing.student_username != s_user):
                 self.ctx.sessions.delete(self.platform)
         except KeyringUnavailable as exc:
             return self._say(str(exc), error=True)
-        self.password.clear()
-        self.password.setPlaceholderText("saved — leave empty to keep it")
+        self.load()
         self._say("Saved in Windows Credential Manager.")
         self.changed.emit()
 
@@ -135,6 +152,7 @@ class SettingsPage(QWidget):
     login_requested = Signal(str)
     cache_cleared = Signal()
     credentials_deleted = Signal()
+    accounts_changed = Signal()
 
     def __init__(self, ctx: AppContext) -> None:
         super().__init__()
@@ -156,6 +174,7 @@ class SettingsPage(QWidget):
         self.boxes = {p: AccountBox(ctx, p) for p in (PLATFORM_MANAGEBAC, PLATFORM_IMATH)}
         for box in self.boxes.values():
             box.login_requested.connect(self.login_requested)
+            box.changed.connect(self.accounts_changed)
             lay.addWidget(box)
 
         sync = QGroupBox("Sync and notifications")
@@ -164,6 +183,7 @@ class SettingsPage(QWidget):
         self.interval = QSpinBox()
         self.interval.setRange(MIN_SYNC_MINUTES, MAX_SYNC_MINUTES)
         self.interval.setSuffix(" min")
+        self.interval.setMaximumWidth(110)
         self.notifications = QCheckBox("Tray notification when something is due within 24 hours")
         sf.addRow(self.auto_sync)
         sf.addRow("Every", self.interval)
@@ -180,7 +200,7 @@ class SettingsPage(QWidget):
 
         data = QGroupBox("Data")
         dv = QVBoxLayout(data)
-        hint = QLabel(f"{APP_NAME} keeps a local cache of assignments and solved problems so the dashboard works "
+        hint = QLabel(f"{APP_NAME} keeps a local copy of your homework list so the dashboard works "
                       "offline. Site passwords are never stored in the cache.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
@@ -228,8 +248,7 @@ class SettingsPage(QWidget):
         self.theme_changed.emit(theme)
 
     def _clear_cache(self) -> None:
-        if QMessageBox.question(self, "Clear cache", "Delete all cached assignments, problems and saved "
-                                "solutions? Your accounts and settings stay.") != QMessageBox.StandardButton.Yes:
+        if QMessageBox.question(self, "Clear cache", "Delete all cached homework? Your accounts and settings stay.") != QMessageBox.StandardButton.Yes:
             return
         self.ctx.db.clear_cache()
         self.data_message.setText("Cache cleared.")
@@ -256,3 +275,4 @@ class SettingsPage(QWidget):
             box.load()
         self.data_message.setText("All saved credentials were deleted.")
         self.credentials_deleted.emit()
+        self.accounts_changed.emit()

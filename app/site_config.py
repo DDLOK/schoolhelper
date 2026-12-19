@@ -35,10 +35,24 @@ from __future__ import annotations
 from dataclasses import dataclass, field, replace
 from typing import Optional
 
-from app.constants import PLATFORM_IMATH, PLATFORM_MANAGEBAC, STATUS_DONE, STATUS_IN_PROGRESS, STATUS_NOT_STARTED  # noqa: F401
+from app.constants import PLATFORM_IMATH, PLATFORM_MANAGEBAC
 
 
 # ----------------------------------------------------------------------------- dataclasses
+@dataclass(frozen=True)
+class StudentStepConfig:
+    """OPTIONAL second login step (iMath: the portal login is followed by a student login).
+
+    Leave `username_selector` empty for a site with a single login form (ManageBac). UNVERIFIED for iMath: I do not
+    know how its portal -> student login looks, so these stay empty until you send the pages.
+    """
+
+    open_selector: str = ""           # OPTIONAL: a "Student login" button/tab to click before the form appears
+    username_selector: str = ""       # TODO (UNVERIFIED): student username <input>; empty = no second step
+    password_selector: str = ""       # TODO (UNVERIFIED)
+    submit_selector: str = ""         # TODO (UNVERIFIED)
+
+
 @dataclass(frozen=True)
 class LoginConfig:
     login_url: str = ""               # TODO (UNVERIFIED): page that shows the login form
@@ -56,6 +70,8 @@ class LoginConfig:
     # Hosts besides the site's own host where the login form may legitimately live
     # (e.g. a school single-sign-on host). Credentials are ONLY ever typed on these hosts.
     extra_login_hosts: tuple[str, ...] = ()
+    # iMath: second step after the portal login (see StudentStepConfig). Default: no second step.
+    student: StudentStepConfig = field(default_factory=StudentStepConfig)
 
 
 @dataclass(frozen=True)
@@ -97,25 +113,12 @@ class DetailConfig:
 
 
 @dataclass(frozen=True)
-class ProblemConfig:
-    """iMath only: the page of one assignment that lists its problems."""
-
-    problem_row_selector: str = ""    # TODO (UNVERIFIED): one problem block
-    text_selector: str = ""           # TODO (UNVERIFIED): relative; the problem statement
-    image_selector: str = ""          # OPTIONAL: relative; <img> elements inside the problem
-    problem_id_attribute: str = ""    # OPTIONAL: row attribute with a stable id
-    empty_state_selector: str = ""    # OPTIONAL
-    max_images_per_problem: int = 6
-
-
-@dataclass(frozen=True)
 class SiteConfig:
     platform: str
     base_url: str = ""                # may contain {subdomain}
     login: LoginConfig = field(default_factory=LoginConfig)
     assignments: ListConfig = field(default_factory=ListConfig)
     detail: DetailConfig = field(default_factory=DetailConfig)
-    problems: ProblemConfig = field(default_factory=ProblemConfig)
     # The browser is kept read-only: every non-GET request is aborted once logged in.
     # List here (regex, matched against the full URL) any POST that is needed just to READ
     # data (e.g. a search/list endpoint). Empty = no exceptions. UNVERIFIED: empty.
@@ -168,11 +171,19 @@ IMATH = SiteConfig(
     platform=PLATFORM_IMATH,
     base_url="",                       # TODO (UNVERIFIED): e.g. the site's https://... address
     login=LoginConfig(
+        # Step 1: the portal login.
         login_url="",                  # TODO (UNVERIFIED)
         username_selector="",          # TODO (UNVERIFIED)
         password_selector="",          # TODO (UNVERIFIED)
         submit_selector="",            # TODO (UNVERIFIED)
         logged_in_selector="",         # TODO (UNVERIFIED)
+        # Step 2: the student login that follows the portal login (UNVERIFIED: how it appears is unknown).
+        student=StudentStepConfig(
+            open_selector="",          # OPTIONAL
+            username_selector="",      # TODO (UNVERIFIED)
+            password_selector="",      # TODO (UNVERIFIED)
+            submit_selector="",        # TODO (UNVERIFIED)
+        ),
     ),
     assignments=ListConfig(
         urls=(),                       # TODO (UNVERIFIED): the "open assignments" page(s)
@@ -181,14 +192,9 @@ IMATH = SiteConfig(
         subject_selector="",
         due_selector="",               # TODO (UNVERIFIED)
         status_selector="",
-        link_selector="",              # TODO (UNVERIFIED): link to the assignment's problem page
+        link_selector="",              # OPTIONAL: link to the assignment's own page
         date_formats=(),
         status_map={},
-    ),
-    problems=ProblemConfig(
-        problem_row_selector="",       # TODO (UNVERIFIED)
-        text_selector="",              # TODO (UNVERIFIED)
-        image_selector="",
     ),
 )
 
@@ -207,6 +213,11 @@ def missing_for_login(cfg: SiteConfig) -> list[str]:
                  "logged_in_selector"):
         if not getattr(cfg.login, name).strip():
             out.append(f"login.{name}")
+    st = cfg.login.student
+    if st.username_selector.strip():
+        for name in ("password_selector", "submit_selector"):
+            if not getattr(st, name).strip():
+                out.append(f"login.student.{name}")
     return out
 
 
@@ -218,17 +229,6 @@ def missing_for_assignments(cfg: SiteConfig) -> list[str]:
     for name in ("row_selector", "title_selector", "due_selector"):
         if not getattr(a, name).strip():
             out.append(f"assignments.{name}")
-    return out
-
-
-def missing_for_problems(cfg: SiteConfig) -> list[str]:
-    out = []
-    p = cfg.problems
-    for name in ("problem_row_selector", "text_selector"):
-        if not getattr(p, name).strip():
-            out.append(f"problems.{name}")
-    if not cfg.assignments.link_selector.strip():
-        out.append("assignments.link_selector")
     return out
 
 

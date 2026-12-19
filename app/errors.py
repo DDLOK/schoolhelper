@@ -48,3 +48,7 @@ class ManualLoginAborted(SiteError):
 
 class KeyringUnavailable(Exception):
     """Windows Credential Manager could not be used."""
+
+
+# Messages that ask for a manual login contain this phrase; the GUI looks for it to offer the right button.
+MANUAL_LOGIN_PHRASE = "Log in in a browser window"

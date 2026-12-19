@@ -11,7 +11,5 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install -r requirements-dev.txt
-      # The website ships a generated copy of the maths engine; fail if it is stale.
-      - run: python scripts/build_web.py --check
       # Offline tests only (the Qt GUI and browser tests are run locally on Windows).
-      - run: pytest tests/test_infrastructure.py tests/test_math.py tests/test_web.py -k "not end_to_end"
+      - run: pytest tests/test_infrastructure.py tests/test_agenda.py tests/test_web.py -k "not end_to_end"

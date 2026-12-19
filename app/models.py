@@ -50,19 +50,6 @@ class Assignment:
         return json.dumps(self.attachments, ensure_ascii=False)
 
 
-@dataclass
-class ImathProblem:
-    assignment_id: str
-    position: int
-    text: str
-    ext_id: str = ""
-    images: list[str] = field(default_factory=list)       # local file paths
-
-    @property
-    def id(self) -> str:
-        return f"{self.assignment_id}#{self.ext_id or self.position}"
-
-
 class Urgency(enum.Enum):
     DONE = "done"
     OVERDUE = "overdue"

@@ -1,6 +1,8 @@
-"""Main window: sidebar, pages, tray icon, auto-sync timer, 24-hour notifications."""
+"""Main window: a left rail (accounts, navigation) and the pages, plus tray icon, auto-sync and 24-hour reminders."""
 
 from __future__ import annotations
+
+from datetime import datetime
 
 from PySide6.QtCore import QTimer, Qt, Signal
 from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
@@ -9,10 +11,10 @@ from PySide6.QtWidgets import (
     QSystemTrayIcon, QVBoxLayout, QWidget,
 )
 
-from app.constants import APP_NAME
+from app.constants import ALL_PLATFORMS, APP_NAME, PLATFORM_LABELS
 from app.context import AppContext
+from app.errors import MANUAL_LOGIN_PHRASE, KeyringUnavailable
 from app.gui.dashboard import DashboardPage
-from app.gui.imath_page import ImathPage
 from app.gui.settings_page import SettingsPage
 from app.gui.theme import stylesheet
 from app.gui.workers import WorkerPool
@@ -26,16 +28,75 @@ def make_icon() -> QIcon:
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setBrush(QColor("#6c8cff"))
+    p.setBrush(QColor("#4c7dff"))
     p.setPen(Qt.PenStyle.NoPen)
     p.drawRoundedRect(2, 2, 60, 60, 14, 14)
-    p.setPen(QColor("#0b1020"))
-    f = QFont("Segoe UI", 32)
+    p.setPen(QColor("#ffffff"))
+    f = QFont("Bahnschrift", 30)
     f.setBold(True)
     p.setFont(f)
     p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, APP_NAME[:1])
     p.end()
     return QIcon(pm)
+
+
+class AccountCard(QFrame):
+    """One line per site in the rail: is it set up, did the last sync work, and the one action that fixes it."""
+
+    action = Signal(str, str)        # platform, "settings" | "login"
+
+    def __init__(self, platform: str) -> None:
+        super().__init__()
+        self.platform = platform
+        self._kind = "settings"
+        self.setObjectName("account")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 10, 12, 10)
+        lay.setSpacing(2)
+        top = QHBoxLayout()
+        self.dot = QLabel("●")
+        self.dot.setObjectName("dot")
+        name = QLabel(PLATFORM_LABELS[platform])
+        name.setObjectName("accountName")
+        top.addWidget(self.dot)
+        top.addWidget(name, 1)
+        lay.addLayout(top)
+        self.state = QLabel("")
+        self.state.setObjectName("muted")
+        self.state.setWordWrap(True)
+        lay.addWidget(self.state)
+        self.button = QPushButton("")
+        self.button.setObjectName("link")
+        self.button.clicked.connect(lambda: self.action.emit(self.platform, self._kind))
+        lay.addWidget(self.button)
+
+    def refresh(self, ctx: AppContext) -> None:
+        try:
+            creds = ctx.credentials.get(self.platform)
+        except KeyringUnavailable:
+            return self._show("bad", "Credential Manager unavailable", "", "")
+        st = ctx.db.get_sync_state(self.platform)
+        if creds is None:
+            self._show("off", "Not set up", "Add login", "settings")
+        elif st is None:
+            self._show("off", "Ready. Not synced yet.", "", "")
+        elif st["ok"]:
+            when = datetime.fromisoformat(st["last_success_at"]).astimezone().strftime("%H:%M") if st["last_success_at"] else ""
+            self._show("ok", f"Synced {when}".strip(), "", "")
+        elif MANUAL_LOGIN_PHRASE in st["message"]:
+            self._show("warn", "Needs you to log in", "Log in…", "login", st["message"])
+        else:
+            self._show("bad", "Last sync failed", "See settings", "settings", st["message"])
+
+    def _show(self, state: str, text: str, button: str, kind: str, tooltip: str = "") -> None:
+        self.dot.setProperty("state", state)
+        self.dot.style().unpolish(self.dot)
+        self.dot.style().polish(self.dot)
+        self.state.setText(text)
+        self.setToolTip(tooltip)
+        self._kind = kind or "settings"
+        self.button.setText(button)
+        self.button.setVisible(bool(button))
 
 
 class MainWindow(QMainWindow):
@@ -48,7 +109,8 @@ class MainWindow(QMainWindow):
         self._quitting = False
         self.setWindowTitle(APP_NAME)
         self.setWindowIcon(make_icon())
-        self.resize(1180, 760)
+        self.resize(1120, 740)
+        self.setMinimumSize(860, 560)
 
         central = QWidget()
         self.setCentralWidget(central)
@@ -56,54 +118,60 @@ class MainWindow(QMainWindow):
         row.setContentsMargins(0, 0, 0, 0)
         row.setSpacing(0)
 
-        side = QFrame()
-        side.setObjectName("sidebar")
-        side.setFixedWidth(210)
-        sv = QVBoxLayout(side)
-        sv.setContentsMargins(12, 18, 12, 14)
+        rail = QFrame()
+        rail.setObjectName("rail")
+        rail.setFixedWidth(230)
+        rv = QVBoxLayout(rail)
+        rv.setContentsMargins(16, 22, 16, 16)
+        rv.setSpacing(8)
         brand = QLabel(APP_NAME)
-        brand.setObjectName("title")
-        who = QLabel(username)
+        brand.setObjectName("brand")
+        who = QLabel(f"Signed in as {username}")
         who.setObjectName("muted")
-        sv.addWidget(brand)
-        sv.addWidget(who)
-        sv.addSpacing(14)
+        rv.addWidget(brand)
+        rv.addWidget(who)
+        rv.addSpacing(14)
+
+        self.cards: dict[str, AccountCard] = {}
+        for p in ALL_PLATFORMS:
+            card = AccountCard(p)
+            card.action.connect(self._card_action)
+            self.cards[p] = card
+            rv.addWidget(card)
+        rv.addSpacing(10)
 
         self.stack = QStackedWidget()
         self.dashboard = DashboardPage(ctx, self.pool)
-        self.imath = ImathPage(ctx, self.pool)
         self.settings_page = SettingsPage(ctx)
         group = QButtonGroup(self)
         group.setExclusive(True)
-        for i, (label, page) in enumerate((("Dashboard", self.dashboard), ("iMath", self.imath),
-                                           ("Settings", self.settings_page))):
+        for i, (label, page) in enumerate((("Homework", self.dashboard), ("Settings", self.settings_page))):
             btn = QPushButton(label)
             btn.setObjectName("nav")
             btn.setCheckable(True)
             btn.setChecked(i == 0)
             group.addButton(btn, i)
-            sv.addWidget(btn)
+            rv.addWidget(btn)
             self.stack.addWidget(page)
         group.idClicked.connect(self.stack.setCurrentIndex)
         self._nav = group
-        sv.addStretch(1)
-        logout = QPushButton("Log out (lock)")
-        logout.clicked.connect(self.logout_requested.emit)
-        sv.addWidget(logout)
+        rv.addStretch(1)
+        lock = QPushButton("Log out and lock")
+        lock.clicked.connect(self.logout_requested.emit)
+        rv.addWidget(lock)
 
-        row.addWidget(side)
+        row.addWidget(rail)
         row.addWidget(self.stack, 1)
 
-        # wiring
         self.settings_page.theme_changed.connect(self.apply_theme)
         self.settings_page.schedule_changed.connect(self.reschedule)
         self.settings_page.login_requested.connect(self._manual_login)
         self.settings_page.cache_cleared.connect(self._reload_all)
         self.settings_page.credentials_deleted.connect(self._reload_all)
+        self.settings_page.accounts_changed.connect(self._refresh_cards)
         self.dashboard.data_changed.connect(self._after_sync)
         self.dashboard.synced.connect(self._on_synced)
 
-        # tray
         self.tray: QSystemTrayIcon | None = None
         if QSystemTrayIcon.isSystemTrayAvailable():
             self.tray = QSystemTrayIcon(make_icon(), self)
@@ -129,6 +197,7 @@ class MainWindow(QMainWindow):
         self.notify_timer.start(NOTIFY_CHECK_MS)
         self.apply_theme(ctx.settings.theme)
         self.reschedule()
+        self._refresh_cards()
         QTimer.singleShot(1500, self.check_notifications)
 
     # ----------------------------------------------------------------- theme
@@ -145,9 +214,21 @@ class MainWindow(QMainWindow):
         if s.auto_sync:
             self.sync_timer.start(s.sync_interval_minutes * 60 * 1000)
 
+    # ------------------------------------------------------------------ rail
+    def _refresh_cards(self) -> None:
+        for card in self.cards.values():
+            card.refresh(self.ctx)
+
+    def _card_action(self, platform: str, kind: str) -> None:
+        if kind == "login":
+            self._manual_login(platform)
+        else:
+            self._nav.button(1).setChecked(True)
+            self.stack.setCurrentIndex(1)
+
     # ----------------------------------------------------------- notifications
     def _after_sync(self) -> None:
-        self.imath.reload()
+        self._refresh_cards()
         self.check_notifications()
 
     def _on_synced(self, outcomes) -> None:
@@ -157,7 +238,7 @@ class MainWindow(QMainWindow):
         for o in outcomes:
             if not o.ok and o.needs_manual_login:
                 self.tray.showMessage(APP_NAME, f"{o.label} needs you to log in again (2-step verification or "
-                                      "captcha). Open the app and use “Log in in a browser window”.",
+                                      "captcha). Open the app and press “Log in…”.",
                                       QSystemTrayIcon.MessageIcon.Warning, 10_000)
 
     def check_notifications(self) -> None:
@@ -173,7 +254,7 @@ class MainWindow(QMainWindow):
 
     def _reload_all(self) -> None:
         self.dashboard.reload()
-        self.imath.reload()
+        self._refresh_cards()
 
     def _manual_login(self, platform: str) -> None:
         self._nav.button(0).setChecked(True)

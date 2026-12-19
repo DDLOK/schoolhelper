@@ -4,10 +4,9 @@ from PyInstaller.utils.hooks import collect_data_files, collect_submodules
 
 hidden = (
     collect_submodules("keyring.backends")      # Windows Credential Manager backend is loaded dynamically
-    + collect_submodules("sympy.parsing")
     + ["argon2", "argon2.low_level"]
 )
-datas = (collect_data_files("tzdata") + collect_data_files("sympy")
+datas = (collect_data_files("tzdata")
          + collect_data_files("playwright", include_py_files=False))   # bundles the Node driver
 
 a = Analysis(
