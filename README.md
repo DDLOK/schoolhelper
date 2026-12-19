@@ -107,6 +107,10 @@ passwords to a server. Logging in and syncing stay in the desktop app. To see yo
 **Export for web** in the desktop app, then **Import a file** on the site. Imported data is kept only in that browser's
 localStorage. You can also add homework by hand and mark things done there.
 
+A sidebar holds the pages: **Homework** (the agenda), **Accounts** (per site: open, due in 24 h, overdue, and when it was last
+imported), **Logins** (save your own https login-page address per site and open it; no usernames or passwords are asked
+for or stored) and **More** (import, export, add by hand, delete everything).
+
 Try it locally:
 
 ```powershell

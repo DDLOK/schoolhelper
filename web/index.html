@@ -9,50 +9,77 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand"><img class="logo" src="favicon.svg" alt="" width="30" height="30"><span id="brand-name">UNBEATABLE</span></div>
-    <div class="top-actions">
-      <a id="src-link" class="quiet" href="#" rel="noopener noreferrer" target="_blank">Source code</a>
-      <button id="theme-toggle" class="quiet" type="button" aria-label="Switch between light and dark theme">Theme</button>
-    </div>
-  </header>
-
-  <main>
-    <section class="hero" aria-labelledby="headline">
-      <h1 id="headline">No homework yet</h1>
-      <p id="sub" class="muted"></p>
-    </section>
-
-    <section class="bar" aria-label="Filters">
-      <div class="seg" role="group" aria-label="Platform" id="seg"></div>
-      <select id="f-subject" aria-label="Subject"><option value="">All subjects</option></select>
-      <input id="f-search" type="search" placeholder="Search" aria-label="Search homework" autocomplete="off">
-      <label class="check"><input id="f-done" type="checkbox"> Show done</label>
-    </section>
-
-    <p id="dash-msg" class="muted" role="status"></p>
-    <div id="agenda" class="agenda"></div>
-
-    <details class="manage" id="manage">
-      <summary>Add homework or move your list</summary>
-      <div class="manage-body">
-        <p class="muted">This website never logs in to ManageBac or iMath and never sees a password. To get your real
-          homework here, sync in the UNBEATABLE desktop app, press <b>Export for web</b>, then import the file below.
-          Everything is stored only in this browser.</p>
-        <div class="actions">
-          <label class="btn">Import a file<input id="import-file" type="file" accept="application/json,.json" hidden></label>
-          <button id="export-btn" class="btn" type="button">Export</button>
-          <button id="clear-btn" class="btn danger" type="button">Delete everything here</button>
-        </div>
-        <form id="add-form" class="add">
-          <input name="title" required maxlength="200" placeholder="What is it?" aria-label="Title">
-          <input name="subject" maxlength="100" placeholder="Subject" aria-label="Subject">
-          <input name="due" type="datetime-local" aria-label="Due date and time">
-          <button class="btn primary" type="submit">Add homework</button>
-        </form>
+  <div class="shell">
+    <aside class="rail" aria-label="Sidebar">
+      <div class="brand"><img class="logo" src="favicon.svg" alt="" width="30" height="30"><span id="brand-name">UNBEATABLE</span></div>
+      <p class="muted small rail-note">Runs in your browser. Nothing is sent anywhere.</p>
+      <div id="rail-accounts" class="rail-accounts" aria-label="Accounts"></div>
+      <nav id="nav" class="nav" aria-label="Pages"></nav>
+      <div class="rail-foot">
+        <button id="theme-toggle" class="quiet" type="button" aria-label="Switch between light and dark theme">Theme</button>
+        <a id="src-link" class="quiet" href="#" rel="noopener noreferrer" target="_blank">Source code</a>
       </div>
-    </details>
-  </main>
+    </aside>
+
+    <main>
+      <p id="dash-msg" class="muted" role="status"></p>
+
+      <section id="page-homework" class="page" aria-labelledby="headline">
+        <div class="hero">
+          <h1 id="headline">No homework yet</h1>
+          <p id="sub" class="muted"></p>
+        </div>
+        <div class="bar" aria-label="Filters">
+          <div class="seg" role="group" aria-label="Site" id="seg"></div>
+          <select id="f-subject" aria-label="Subject"><option value="">All subjects</option></select>
+          <input id="f-search" type="search" placeholder="Search" aria-label="Search homework" autocomplete="off">
+          <label class="check"><input id="f-done" type="checkbox"> Show done</label>
+        </div>
+        <div id="agenda" class="agenda"></div>
+      </section>
+
+      <section id="page-accounts" class="page" hidden>
+        <h1 class="page-title">Accounts</h1>
+        <p class="muted">What this browser holds for each site. The list comes from the desktop app's export, so a site is as fresh as your last import.</p>
+        <div id="accounts" class="cards"></div>
+      </section>
+
+      <section id="page-logins" class="page" hidden>
+        <h1 class="page-title">Logins</h1>
+        <p class="muted">Save the address of your own login page for each site and open it from here. This website never asks for
+          a username or password and never stores one. Passwords live in the desktop app (Windows Credential Manager)
+          or in your browser's password manager.</p>
+        <div id="logins" class="cards"></div>
+      </section>
+
+      <section id="page-more" class="page" hidden>
+        <h1 class="page-title">More</h1>
+        <div class="block">
+          <h2>Move your list</h2>
+          <p class="muted">Sync in the UNBEATABLE desktop app, press <b>Export for web</b>, then import the file here.
+            Importing a site replaces what this browser holds for that site and keeps the rest.</p>
+          <div class="actions">
+            <label class="btn">Import a file<input id="import-file" type="file" accept="application/json,.json" hidden></label>
+            <button id="export-btn" class="btn" type="button">Export</button>
+          </div>
+        </div>
+        <div class="block">
+          <h2>Add homework by hand</h2>
+          <form id="add-form" class="add">
+            <input name="title" required maxlength="200" placeholder="What is it?" aria-label="Title">
+            <input name="subject" maxlength="100" placeholder="Subject" aria-label="Subject">
+            <input name="due" type="datetime-local" aria-label="Due date and time">
+            <button class="btn primary" type="submit">Add homework</button>
+          </form>
+        </div>
+        <div class="block">
+          <h2>Delete everything here</h2>
+          <p class="muted">Removes all homework, import times and saved login addresses from this browser. Your desktop app is not affected.</p>
+          <div class="actions"><button id="clear-btn" class="btn danger" type="button">Delete everything here</button></div>
+        </div>
+      </section>
+    </main>
+  </div>
   <script type="module" src="app.js"></script>
 </body>
 </html>

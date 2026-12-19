@@ -79,8 +79,10 @@ def test_website_end_to_end(site, tmp_path):
         page.on("console", lambda m: problems.append(m.text) if m.type in ("error", "warning") else None)
         outside: list[str] = []
         page.on("request", lambda r: outside.append(r.url) if not r.url.startswith(site) and not r.url.startswith("blob:") else None)
+        page.on("dialog", lambda d: d.accept())
         page.goto(site)
         assert page.inner_text("#headline") == "No homework yet"
+        assert page.locator("#nav a").count() == 4 and page.locator("#rail-accounts .acct").count() == 2
 
         now = datetime.now(timezone.utc)
         exported = assignments_to_web_json([
@@ -118,14 +120,39 @@ def test_website_end_to_end(site, tmp_path):
         page.fill("#f-search", "")
         assert page.inner_text("#headline") == "1 overdue"
 
-        page.click("#manage summary")
+        page.click("#nav a[data-route=accounts]")
+        page.wait_for_selector("#accounts .card")
+        cards = page.locator("#accounts .card")
+        assert cards.count() == 2
+        mb = cards.nth(0)
+        assert "ManageBac" in mb.inner_text() and mb.locator(".stats b").nth(3).inner_text() == "2"   # 2 ManageBac items
+        assert "imported just now" in page.locator("#rail-accounts").inner_text()
+        page.click("#nav a[data-route=logins]")
+        field = page.locator("#logins input").first
+        field.fill("javascript:alert(1)")
+        page.locator("#logins button:has-text('Save address')").first.click()
+        assert "https://" in page.locator("#logins .small").first.inner_text()
+        assert page.locator("#logins a[href^='javascript']").count() == 0
+        field.fill("https://school.example/login")
+        page.locator("#logins button:has-text('Save address')").first.click()
+        link = page.locator("#logins a:has-text('Open ManageBac login')")
+        assert link.get_attribute("href") == "https://school.example/login" and link.get_attribute("rel") == "noopener noreferrer"
+        page.click("#nav a[data-route=more]")
         with page.expect_download() as dl:
             page.click("#export-btn")
         saved = json.loads(Path(dl.value.path()).read_text(encoding="utf-8"))
         assert len(saved["assignments"]) == 4
 
         page.reload()                                                              # kept in localStorage
+        assert page.locator("#page-more").is_visible()                              # the route survives a reload
+        page.click("#nav a[data-route=homework]")
         assert page.locator(".row").count() == 2
+        page.click("#nav a[data-route=logins]")
+        assert page.locator("#logins input").first.input_value() == "https://school.example/login"
+        page.click("#nav a[data-route=accounts]")
+        page.locator("#accounts button:has-text('Remove ManageBac')").click()   # confirm() dialog
+        page.click("#nav a[data-route=homework]")
+        assert page.locator(".row").count() == 1
         assert not outside, f"the page contacted other hosts: {outside}"
         assert not problems, problems
     finally:

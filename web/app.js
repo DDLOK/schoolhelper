@@ -5,6 +5,9 @@ const APP_NAME = "UNBEATABLE";            // keep in sync with APP_NAME in app/c
 const REPO_URL = "";                       // TODO: set to your GitHub repository URL to show the "Source code" link
 const STORE_KEY = "unbeatable.assignments.v1";
 const THEME_KEY = "unbeatable.theme";
+const META_KEY = "unbeatable.meta.v1";      // when each site was last imported
+const LINKS_KEY = "unbeatable.links.v1";    // login page addresses the user saved (never passwords)
+const SITES = ["managebac", "imath"];
 const MAX_IMPORT = 2000;
 const HOUR = 3600e3;
 
@@ -66,6 +69,23 @@ function sanitizeItem(raw) {
   return { platform, external_id: str(raw.external_id, 120), title, subject: str(raw.subject, 100).trim(), due_at: dueDate, status, url };
 }
 const keyOf = (item) => `${item.platform}:${item.external_id || item.title}:${item.due_at || ""}`;
+
+
+function loadJson(key) {
+  try {
+    const v = JSON.parse(localStorage.getItem(key) || "{}");
+    return v && typeof v === "object" && !Array.isArray(v) ? v : {};
+  } catch { return {}; }
+}
+function saveJson(key, value) {
+  try { localStorage.setItem(key, JSON.stringify(value)); } catch { setMsg("Could not save in this browser (storage is blocked or full)."); }
+}
+let meta = Object.fromEntries(Object.entries(loadJson(META_KEY)).filter(([k, v]) => SITES.includes(k) && typeof v === "string" && !Number.isNaN(Date.parse(v))));
+let links = Object.fromEntries(Object.entries(loadJson(LINKS_KEY)).filter(([k, v]) => SITES.includes(k) && httpsUrl(v)));
+function httpsUrl(v) {
+  if (typeof v !== "string" || v.length > 500) return "";
+  try { const u = new URL(v.trim()); return u.protocol === "https:" && u.hostname.includes(".") ? u.href : ""; } catch { return ""; }
+}
 
 /* --------------------------------------------------------------- agenda logic */
 function urgencyOf(item, now = Date.now()) {
@@ -171,6 +191,7 @@ function renderRow(item, now) {
 
 function render() {
   const now = Date.now();
+  renderPages();
   $("#headline").textContent = summary(items, now);
   $("#sub").textContent = items.length ? `${items.filter((i) => i.status !== "done").length} open, ${items.length} in total` : "";
   renderSeg();
@@ -199,6 +220,133 @@ for (const id of ["#f-subject", "#f-done"]) $(id).addEventListener("change", ren
 $("#f-search").addEventListener("input", render);
 setInterval(render, 60_000);
 
+
+/* ------------------------------------------------------- sidebar, routes, accounts, logins */
+const ICONS = {
+  homework: '<path d="M4 6.5l1.5 1.5L8 5M4 12.5l1.5 1.5L8 11M4 18.5l1.5 1.5L8 17M11 6.5h9M11 12.5h9M11 18.5h9"/>',
+  accounts: '<circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.9 3.1-6 7-6s7 2.1 7 6"/>',
+  logins: '<circle cx="8" cy="15" r="3.5"/><path d="M10.5 12.5L19 4M16 7l2.5 2.5M13.5 9.5l2 2"/>',
+  more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+};
+const ROUTES = [["homework", "Homework"], ["accounts", "Accounts"], ["logins", "Logins"], ["more", "More"]];
+const SVG_NS = "http://www.w3.org/2000/svg";
+function icon(name) {
+  const svg = document.createElementNS(SVG_NS, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  svg.innerHTML = ICONS[name];          // constant strings from this file only, never user text
+  return svg;
+}
+const nav = $("#nav");
+for (const [route, label] of ROUTES) nav.append(el("a", { href: `#/${route}`, "data-route": route }, icon(route), document.createTextNode(label)));
+
+function currentRoute() {
+  const r = location.hash.replace(/^#\/?/, "");
+  return ROUTES.some(([name]) => name === r) ? r : "homework";
+}
+function showRoute() {
+  const route = currentRoute();
+  for (const [name] of ROUTES) $(`#page-${name}`).hidden = name !== route;
+  for (const a of nav.children) { if (a.dataset.route === route) a.setAttribute("aria-current", "page"); else a.removeAttribute("aria-current"); }
+  setMsg("");
+  renderPages();
+}
+addEventListener("hashchange", showRoute);
+
+function siteStats(site, now = Date.now()) {
+  const mine = items.filter((i) => i.platform === site);
+  const open = mine.filter((i) => i.status !== "done");
+  return {
+    total: mine.length, open: open.length,
+    soon: open.filter((i) => urgencyOf(i, now) === "24h").length,
+    late: open.filter((i) => urgencyOf(i, now) === "overdue").length,
+    at: meta[site] || "",
+  };
+}
+function agoText(iso, now = Date.now()) {
+  if (!iso) return "never imported";
+  const mins = Math.max(0, Math.round((now - Date.parse(iso)) / 60000));
+  if (mins < 2) return "imported just now";
+  if (mins < 90) return `imported ${mins} min ago`;
+  const h = Math.round(mins / 60);
+  if (h < 48) return `imported ${h} h ago`;
+  return `imported ${Math.round(h / 24)} days ago`;
+}
+function siteState(st, now = Date.now()) {
+  if (!st.at && !st.total) return "off";
+  return st.at && now - Date.parse(st.at) > 24 * HOUR ? "warn" : "ok";
+}
+
+function renderRail() {
+  const now = Date.now();
+  $("#rail-accounts").replaceChildren(...SITES.map((site) => {
+    const st = siteStats(site, now), state = siteState(st, now);
+    const text = state === "off" ? "Nothing imported yet" : `${st.open} open, ${agoText(st.at, now)}`;
+    return el("a", { class: "acct", href: "#/accounts" },
+      el("b", {}, el("span", { class: `dot ${state}` }), document.createTextNode(PLATFORM_LABELS[site])),
+      el("small", { text }));
+  }));
+}
+
+function renderAccounts() {
+  const now = Date.now();
+  const cards = SITES.map((site) => {
+    const st = siteStats(site, now), state = siteState(st, now);
+    const stat = (n, label, cls = "") => el("div", { class: cls }, el("b", { text: String(n) }), el("span", { text: label }));
+    const remove = el("button", { type: "button", class: "btn danger", text: `Remove ${PLATFORM_LABELS[site]} homework` });
+    remove.disabled = !st.total;
+    remove.addEventListener("click", () => {
+      if (!confirm(`Remove the ${st.total} ${PLATFORM_LABELS[site]} items from this browser? Your desktop app is not affected.`)) return;
+      items = items.filter((i) => i.platform !== site);
+      delete meta[site];
+      saveItems(); saveJson(META_KEY, meta);
+      render();
+      setMsg(`${PLATFORM_LABELS[site]} homework was removed from this browser.`);
+    });
+    const goImport = el("a", { class: "btn", href: "#/more", text: "Import a file" });
+    return el("div", { class: "card" },
+      el("h2", {}, el("span", { class: `dot ${state}` }), document.createTextNode(PLATFORM_LABELS[site])),
+      el("p", { class: "muted", text: st.total ? `${agoText(st.at, now)[0].toUpperCase()}${agoText(st.at, now).slice(1)}.` : "Nothing imported yet. Sync in the desktop app, export, then import the file." }),
+      el("div", { class: "stats" }, stat(st.open, "open"), stat(st.soon, "due in 24 h"), stat(st.late, "overdue", st.late ? "late" : ""), stat(st.total, "in total")),
+      el("div", { class: "actions" }, goImport, remove));
+  });
+  const manual = items.filter((i) => i.platform === "manual").length;
+  if (manual) cards.push(el("p", { class: "muted", text: `Plus ${manual} ${manual === 1 ? "item" : "items"} you added by hand.` }));
+  $("#accounts").replaceChildren(...cards);
+}
+
+function renderLogins() {
+  // Built once per visit; rebuilding on every minute-tick would wipe what the user is typing.
+  if ($("#logins").dataset.built && !renderLogins.force) return;
+  renderLogins.force = false;
+  $("#logins").dataset.built = "1";
+  $("#logins").replaceChildren(...SITES.map((site) => {
+    const input = el("input", { type: "url", placeholder: "https://… (your school's login page)", "aria-label": `${PLATFORM_LABELS[site]} login page address`, autocomplete: "off", spellcheck: "false" });
+    input.value = links[site] || "";
+    const msg = el("p", { class: "muted small", role: "status", text: links[site] ? "" : "No address saved yet." });
+    const open = el("a", { class: "btn primary", rel: "noopener noreferrer", target: "_blank", text: `Open ${PLATFORM_LABELS[site]} login` });
+    const sync = () => { if (links[site]) { open.href = links[site]; open.hidden = false; } else { open.removeAttribute("href"); open.hidden = true; } };
+    sync();
+    const save = el("button", { type: "button", class: "btn", text: "Save address" });
+    save.addEventListener("click", () => {
+      const raw = input.value.trim();
+      if (!raw) { delete links[site]; saveJson(LINKS_KEY, links); sync(); msg.textContent = "Address removed."; return; }
+      const ok = httpsUrl(raw);
+      if (!ok) { msg.textContent = "That needs to be a full https:// address, like https://yourschool.example/login."; return; }
+      links[site] = ok; input.value = ok; saveJson(LINKS_KEY, links); sync(); msg.textContent = "Saved in this browser.";
+    });
+    return el("div", { class: "card" }, el("h2", { text: PLATFORM_LABELS[site] }),
+      el("div", { class: "linkform" }, input, save), msg, el("div", { class: "actions" }, open));
+  }));
+}
+
+function renderPages() {
+  renderRail();
+  const route = currentRoute();
+  if (route === "accounts") renderAccounts();
+  if (route === "logins") renderLogins();
+}
+
 /* ---------------------------------------------------------- import / export / add */
 $("#import-file").addEventListener("change", async (event) => {
   const file = event.target.files[0];
@@ -213,6 +361,8 @@ $("#import-file").addEventListener("change", async (event) => {
     const platforms = new Set(incoming.map((i) => i.platform));
     // Like a sync: replace what we already have for those platforms, keep everything else.
     items = [...items.filter((i) => !platforms.has(i.platform)), ...incoming];
+    for (const pf of platforms) meta[pf] = new Date().toISOString();
+    saveJson(META_KEY, meta);
     saveItems();
     render();
     setMsg(`Imported ${incoming.length} homework ${incoming.length === 1 ? "item" : "items"}.`);
@@ -227,7 +377,13 @@ $("#export-btn").addEventListener("click", () => {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 });
 $("#clear-btn").addEventListener("click", () => {
-  if (items.length && confirm("Delete all homework stored in this browser?")) { items = []; saveItems(); render(); }
+  if (confirm("Delete all homework, import times and saved login addresses from this browser?")) {
+    items = []; meta = {}; links = {};
+    saveItems(); saveJson(META_KEY, meta); saveJson(LINKS_KEY, links);
+    setMsg("Everything was deleted from this browser.");
+    renderLogins.force = true;
+    render();
+  }
 });
 $("#add-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -239,6 +395,8 @@ $("#add-form").addEventListener("submit", (event) => {
   saveItems();
   event.target.reset();
   render();
+  setMsg("Added. It is on the Homework page.");
 });
 
+showRoute();
 render();
