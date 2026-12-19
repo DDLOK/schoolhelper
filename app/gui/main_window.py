@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from PySide6.QtCore import QTimer, Qt, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QIcon, QPainter, QPixmap
+from PySide6.QtGui import QAction, QIcon
 from PySide6.QtWidgets import (
     QApplication, QButtonGroup, QFrame, QHBoxLayout, QLabel, QMainWindow, QMenu, QPushButton, QStackedWidget,
     QSystemTrayIcon, QVBoxLayout, QWidget,
@@ -15,8 +15,9 @@ from app.constants import ALL_PLATFORMS, APP_NAME, PLATFORM_LABELS
 from app.context import AppContext
 from app.errors import MANUAL_LOGIN_PHRASE, KeyringUnavailable
 from app.gui.dashboard import DashboardPage
+from app.gui.icons import app_icon, ui_icon
 from app.gui.settings_page import SettingsPage
-from app.gui.theme import stylesheet
+from app.gui.theme import palette, stylesheet
 from app.gui.workers import WorkerPool
 from app.services import notifier
 
@@ -24,20 +25,7 @@ NOTIFY_CHECK_MS = 5 * 60 * 1000
 
 
 def make_icon() -> QIcon:
-    pm = QPixmap(64, 64)
-    pm.fill(Qt.GlobalColor.transparent)
-    p = QPainter(pm)
-    p.setRenderHint(QPainter.RenderHint.Antialiasing)
-    p.setBrush(QColor("#4c7dff"))
-    p.setPen(Qt.PenStyle.NoPen)
-    p.drawRoundedRect(2, 2, 60, 60, 14, 14)
-    p.setPen(QColor("#ffffff"))
-    f = QFont("Bahnschrift", 30)
-    f.setBold(True)
-    p.setFont(f)
-    p.drawText(pm.rect(), Qt.AlignmentFlag.AlignCenter, APP_NAME[:1])
-    p.end()
-    return QIcon(pm)
+    return app_icon()
 
 
 class AccountCard(QFrame):
@@ -145,8 +133,11 @@ class MainWindow(QMainWindow):
         self.settings_page = SettingsPage(ctx)
         group = QButtonGroup(self)
         group.setExclusive(True)
-        for i, (label, page) in enumerate((("Homework", self.dashboard), ("Settings", self.settings_page))):
+        self._nav_icons = {}
+        for i, (label, icon_name, page) in enumerate((("Homework", "homework", self.dashboard),
+                                                      ("Settings", "settings", self.settings_page))):
             btn = QPushButton(label)
+            self._nav_icons[btn] = icon_name
             btn.setObjectName("nav")
             btn.setCheckable(True)
             btn.setChecked(i == 0)
@@ -157,6 +148,7 @@ class MainWindow(QMainWindow):
         self._nav = group
         rv.addStretch(1)
         lock = QPushButton("Log out and lock")
+        self._lock_btn = lock
         lock.clicked.connect(self.logout_requested.emit)
         rv.addWidget(lock)
 
@@ -205,6 +197,11 @@ class MainWindow(QMainWindow):
         app = QApplication.instance()
         if app is not None:
             app.setStyleSheet(stylesheet(theme))
+        color = palette(theme)["text"]
+        for btn, name in self._nav_icons.items():
+            btn.setIcon(ui_icon(name, color))
+        self._lock_btn.setIcon(ui_icon("lock", color))
+        self.dashboard.set_icons(color)
         self.dashboard.set_theme(theme)
 
     # -------------------------------------------------------------- scheduling

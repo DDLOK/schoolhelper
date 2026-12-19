@@ -18,6 +18,12 @@ def run() -> int:
     from app.logging_setup import setup_logging
 
     setup_logging()
+    if sys.platform == "win32":     # so the taskbar groups the window under our icon, not python.exe's
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(f"{APP_NAME}.App")
+        except Exception:
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     app.setQuitOnLastWindowClosed(False)   # the tray / lock flow manages quitting explicitly

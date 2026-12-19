@@ -16,7 +16,7 @@ body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 var(
 main, .top { max-width: 860px; margin: 0 auto; padding: 0 20px; }
 .top { display: flex; align-items: center; justify-content: space-between; padding-top: 18px; padding-bottom: 6px; }
 .brand { display: flex; align-items: center; gap: 10px; font: 700 17px var(--head); letter-spacing: 1px; }
-.logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 8px; background: var(--accent); color: var(--accent-text); }
+.logo { width: 30px; height: 30px; border-radius: 8px; }
 .top-actions { display: flex; gap: 6px; align-items: center; }
 .muted { color: var(--muted); }
 a { color: var(--accent); }

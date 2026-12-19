@@ -25,4 +25,5 @@ exe = EXE(
     console=False,          # windowed app; the log file is in %APPDATA%\UNBEATABLE\logs
     upx=False,
     onefile=True,
+    icon="assets/unbeatable.ico",
 )

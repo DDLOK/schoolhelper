@@ -18,6 +18,7 @@ from PySide6.QtWidgets import (
 
 from app.constants import ALL_PLATFORMS, PLATFORM_LABELS, STATUS_LABELS
 from app.context import AppContext
+from app.gui.icons import ui_icon
 from app.gui.workers import Worker, WorkerPool
 from app.models import Assignment, urgency
 from app.services.export import assignments_to_web_json
@@ -221,6 +222,10 @@ class DashboardPage(QWidget):
         self.headline.setText(summary_text(self._items))
         self._rebuild()
         self._update_status()
+
+    def set_icons(self, color: str) -> None:
+        self.sync_btn.setIcon(ui_icon("sync", "#ffffff"))
+        self.export_btn.setIcon(ui_icon("export", color))
 
     def set_theme(self, theme: str) -> None:
         """Colours come from the application style sheet; rebuild so every row is re-polished."""

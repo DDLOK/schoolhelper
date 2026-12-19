@@ -128,3 +128,18 @@ def test_imath_settings_keep_a_separate_student_login(window, qapp):
     box.save_btn.click()                                   # new student name, no password to reuse -> refused
     assert window.ctx.credentials.get(PLATFORM_IMATH).student_username == "kid"
     assert "student password" in box.message.text().lower()
+
+
+def test_icons_render_and_ico_file_is_valid(window, qapp):
+    from pathlib import Path
+    from app.gui.icons import _PATHS, app_icon, ui_icon
+    assert not app_icon().isNull() and 256 in [s.width() for s in app_icon().availableSizes()]
+    for name in _PATHS:
+        pm = ui_icon(name, "#ffffff").pixmap(20, 20)
+        assert not pm.isNull() and not pm.toImage().isNull()
+        img = pm.toImage()
+        assert any(img.pixelColor(x, y).alpha() > 0 for x in range(img.width()) for y in range(img.height())), name
+    assert not window.windowIcon().isNull()
+    assert not window.dashboard.sync_btn.icon().isNull()
+    ico = (Path(__file__).resolve().parent.parent / "assets" / "unbeatable.ico").read_bytes()
+    assert ico[:4] == b"\x00\x00\x01\x00" and ico[6 + 16 * 7:].startswith(b"\x89PNG")

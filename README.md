@@ -154,5 +154,6 @@ app/scrapers/           base (browser, login incl. portal+student, read-only gua
 app/services/           sync (never raises, plain messages), agenda (grouping), notifier (24 h reminders)
 app/gui/                PySide6 UI (dark/light), QThread workers
 web/                    static homework page, deployed to Cloudflare Pages
+assets/                 app icon (.ico/.svg); regenerate with scripts/make_icon.py
 tests/                  pytest suite
 ```
